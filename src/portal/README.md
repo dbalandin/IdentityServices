@@ -56,13 +56,16 @@ dotnet run --urls http://127.0.0.1:10030
 падает с 500 — `OpenIdConnectProtocolException: invalid_request, Authentication failed` (так Keycloak 26
 отвечает 401 на push-авторизацию, PAR, конфиденциальному клиенту с неверным секретом).
 
-Контейнер: есть `Dockerfile` (SDK→ASP.NET 10). В compose портал фазы 1 **не включён**:
-внутри compose-сети discovery Keycloak отдаётся по внутреннему адресу `keycloak:8080`,
-а issuer/redirect — по `127.0.0.1:10020` (hostname v2) — связка требует проверки владельца
-на живом окружении; dev-режим фазы 1 — `dotnet run` на хосте (как demo-api/demopage).
-`Dockerfile` устарел и сейчас проект не собирает: пути к `OTech.Shared` — по прежнему расположению,
-нет библиотеки `IdentityService`; при контейнеризации нужен именованный контекст BuildKit,
-как в `examples/demo-api/Dockerfile`.
+Контейнер: `Dockerfile` (SDK → ASP.NET Core 10.0.15, не-root) собирает проект через именованные
+контексты BuildKit — `IdentityService` и `OTech.Shared` лежат вне репозитория (команда сборки —
+`deploy/idp-portal/README.md`). Деплой на стенд srv-05 — https://idp-portal.rulink.io (порт
+`127.0.0.1:10013`): папка `deploy/idp-portal/` (compose-фрагмент общего `rulink-compose`, nginx-сайт,
+скрипты `11-/12-/update-`, `resources/nlog.config`). В dev-compose фазы 1 портал по-прежнему
+не включён (issuer/redirect по `127.0.0.1:10020`, hostname v2) — dev-режим `dotnet run` на хосте.
+В контейнере важно: `/opt` монтируется с рабочей папки сервиса (`resources/nlog.config`);
+при наличии `resources/appsettings.json` приложение читает **только** его + env (сброс источников
+в `WebAppServicesExtensions.AddCustomConfiguration`); ключи DataProtection — на volume
+(`OTECHSERVICE__PERSISTENTKEY=/opt/data-protection-keys`), контейнер работает от uid 1000.
 
 ## API
 

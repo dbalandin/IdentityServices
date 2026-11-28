@@ -1,0 +1,106 @@
+# idp-portal (портал администратора) — deploy на srv-05
+
+Портал администратора Keycloak (`src/portal`): Razor Pages; аутентификация — библиотека
+`IdentityService` в режиме `Hybrid` (UI — OIDC-логин через realm `rulink`, cookie `rulink_idp`;
+`/api/*` и `Authorization: Bearer` — JWT), управление пользователями/организациями — через
+Keycloak Admin REST (сервис-аккаунт клиента `portal`).
+
+| Параметр | Значение |
+|---|---|
+| URL | https://idp-portal.rulink.io |
+| Порт хоста | `127.0.0.1:10013` → контейнер `8080` |
+| Образ registry | `cr.yandex/crp9et2dv05vocv8pagt/idp-portal:latest` |
+| Локальный тег | `idp-portal:latest` |
+| Контейнер | `idp-portal` |
+| Пользователь контейнера | uid/gid `1654` (`app`, `APP_UID` .NET-образов; `user` в compose) — владелец `/opt/services/idp-portal` |
+
+Порт `10013` — по решению владельца (на стенде свободен: заняты 10002–10012, 10020, 11001–11002);
+`10030` остаётся девелоперским портом портала для `dotnet run`. DNS `idp-portal.rulink.io` →
+95.163.220.165 (srv-05), сертификат wildcard `*.rulink.io` (`snippets/ssl.conf`). Имя образа —
+`idp-portal` (по заданию владельца; у тестовых приложений стенда имена без дефисов — `idptestapp*`).
+
+## Сборка образа (из корня репо)
+
+Аутентификация — библиотека `IdentityService`, общие библиотеки — `OTech.Shared` (ProjectReference
+на каталоги вне репозитория), поэтому их исходники передаются именованными контекстами (BuildKit):
+
+```bash
+docker build --build-context identityservice=../IdentityService/IdentityService \
+             --build-context otech=../../OTech.Shared \
+  --provenance=false --sbom=false \
+  -t cr.yandex/crp9et2dv05vocv8pagt/idp-portal:latest src/portal
+docker push cr.yandex/crp9et2dv05vocv8pagt/idp-portal:latest
+```
+
+`--provenance=false --sbom=false` — Yandex Container Registry не принимает manifest list /
+attestations. Контекст сборки — `src/portal` (`.dockerignore`: без `bin/obj/tests`); проекты
+`OTech.Shared` копируются каталогами — их `.dockerignore` в корне действует и для именованного
+контекста, хостовые `bin/obj` в образ не попадают.
+
+## Конфигурация
+
+| Что | Где |
+|---|---|
+| `IDENTITY__AUTHORITY`, `PORTAL__KEYCLOAKBASEURL` | `envexample` → `.env` сервиса → merge в общий `.env` стенда (12-скрипт); префикс переменных — `IDPPORTAL_` |
+| `IDENTITY__CLIENTSECRET` | `${PORTAL_CLIENT_SECRET}` общего `.env` стенда — та же переменная, которой `keycloak-rulink/init/realm-bootstrap.sh` создаёт/обновляет клиента `portal`. В репозитории и в `.env` сервиса секрета нет |
+| `IDENTITY__CLIENTID=portal`, `PORTAL__REALM=rulink`, `IDENTITY__MODE=Hybrid` | в compose — фиксированы: клиент и сервис-аккаунт `service-account-portal` создаются realm-bootstrap с этими именами |
+| `OTECHSERVICE__PERSISTENTKEY=/opt/data-protection-keys` | ключи DataProtection (шифрование cookie сессии, antiforgery) — на mount volume `/opt/services/idp-portal`, иначе после пересоздания контейнера все сессии инвалидны |
+| uid `1654` | контейнер работает от пользователя `app` .NET-образа (`APP_UID`); рабочая папка и каталоги volume должны принадлежать ему — `CONTAINERUSER="1654"` в `12-`/`update-`-скриптах, та же конвенция, что у остальных .NET-сервисов стенда (`cadastralservice`, `captchaservice`) |
+| `resources/nlog.config` | логирование: console (`docker logs idp-portal`) + файл `/app/logs/YYYY-MM-DD.log` (mount `/opt/services/idp-portal/logs:/app/logs`) |
+
+Остальное — `appsettings.json` образа. **Не** кладите в `resources/` файл `appsettings.json`, если не
+хотите заменить всю конфигурацию: `WebAppServicesExtensions.AddCustomConfiguration` при его наличии
+очищает все источники и читает только этот файл + переменные окружения.
+
+## Деплой на сервер (FIRST)
+
+```bash
+# 1. перенести папку deploy/idp-portal -> /home/dbalandin/idp-portal
+#    scp -i C:/Users/User/.ssh/dsh.key -r deploy/idp-portal/* dbalandin@srv-05.oblakotech.ru:/home/dbalandin/idp-portal/
+# 2. на сервере (из папки сервиса):
+cp envexample .env          # секретов нет
+chmod +x *.sh
+printf '%s\n' '<IAM-token>' | sudo ./11-idp-portal_image.sh
+sudo ./12-idp-portal_deploy.sh          # каталоги, resources/, volume-каталоги (uid 1654), nginx-сайт, merge compose/.env
+sudo /opt/services/z-config/update-nginx.sh      # применить nginx-сайт
+sudo /opt/services/z-config/update-compose.sh    # перезапустить compose-стек
+```
+
+## Зависимости (до первого входа)
+
+1. **Клиент `portal` в realm rulink**: в redirect URIs должен быть `https://idp-portal.rulink.io/*`,
+   web origins — `https://idp-portal.rulink.io`. На стенде в секции `keycloak` общего `compose.yaml`
+   стоят девелоперские `PORTAL_REDIRECT_URIS: http://127.0.0.1:10030/*` / `PORTAL_WEB_ORIGINS:
+   http://127.0.0.1:10030` — заменить (в репозиторном `keycloak-rulink/docker-compose.yml` обе
+   переменные параметризованы: `${PORTAL_REDIRECT_URIS}` / `${PORTAL_WEB_ORIGINS}` из общего `.env`),
+   затем `update-compose.sh` и повторно идемпотентный bootstrap (контейнер Keycloak — healthy):
+   ```bash
+   sudo docker exec keycloak-rulink bash /keycloak-init/realm-bootstrap.sh
+   ```
+   Без этого OIDC-challenge падает с 500 `OpenIdConnectProtocolException: invalid_request,
+   Invalid parameter: redirect_uri` — Keycloak 26 проверяет redirect_uri уже на PAR.
+2. **`PORTAL_CLIENT_SECRET`** в общем `.env` — значение секрета клиента `portal` на стенде (init-скрипт
+   тем же значением клиента обновляет). Неверный секрет: портал стартует, но первый логин падает
+   с 500 (PAR 401 «Authentication failed»).
+3. Права сервис-аккаунта `portal` (realm-management: users/orgs) выдаёт realm-bootstrap.
+
+## Обновление (уже задеплоен)
+
+- Новая сборка, переменные/конфиги не менялись: IAM-токен → `11-idp-portal_image.sh` →
+  `update-compose.sh` (короткая процедура skill `rulink-service-deploy`).
+- Изменились `resources/` или `.env`: актуализировать их в `/opt/services/z-config/idp-portal/`
+  и в общем `.env`, затем `sudo /opt/services/z-config/update-idp-portal.sh` (копирует конфиги,
+  восстанавливает владельца 1654, рестартит контейнер).
+
+## Health-проверки
+
+```bash
+sudo docker ps --filter name=idp-portal                               # Up (healthy)
+sudo docker logs --tail 50 idp-portal                                 # нет ошибок старта
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:10013/api/me  # 401 (WWW-Authenticate: Bearer)
+curl -s -o /dev/null -w "%{http_code}\n" https://idp-portal.rulink.io/  # 302 → Keycloak (authorization endpoint)
+```
+
+Healthcheck контейнера — `GET /api/me` без токена → `401` (приложение отвечает, Keycloak не нужен).
+`/` анонимно → `302` на Keycloak — проверяет связку с IdP (discovery + PAR), только вручную: при
+недоступном Keycloak `/` отдаёт 500, а не 302.

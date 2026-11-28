@@ -6,6 +6,11 @@ KC_DB_USERNAME=username
 KC_DB_PASSWORD=xxxx
 INIT_DEMO_PASSWORD=xxx
 PORTAL_CLIENT_SECRET=xxx
+# redirect-URI / web-origins клиента portal (realm-bootstrap берёт из них; пусто = dev-значения
+# http://127.0.0.1:10030/* и http://127.0.0.1:10030). Для стенда srv-05: https://idp-portal.rulink.io/*
+# и https://idp-portal.rulink.io (deploy/idp-portal/README.md)
+PORTAL_REDIRECT_URIS=http://127.0.0.1:10030/*
+PORTAL_WEB_ORIGINS=http://127.0.0.1:10030
 DEMO_CLIENT_SECRET=xxx
 SMTP_HOST=mail_server
 SMTP_USER=robot

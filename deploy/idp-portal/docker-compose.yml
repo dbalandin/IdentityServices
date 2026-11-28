@@ -1,0 +1,61 @@
+# idp-portal — портал администратора Keycloak (src/portal)
+# Фрагмент общего compose.yaml стенда rulink-compose (srv-05): сервис
+# вложен в секцию services (merge: cat docker-compose.yml >> compose.yaml).
+# URL: https://idp-portal.rulink.io (nginx -> 127.0.0.1:10013)
+# Аутентификация — библиотека IdentityService, режим Hybrid (appsettings.json образа):
+# UI — OIDC-логин (cookie rulink_idp), /api/* и Authorization: Bearer — JWT realm rulink.
+  idp-portal:
+    image: "idp-portal:latest"
+    container_name: idp-portal
+    ports:
+      - "127.0.0.1:10013:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      # за nginx (idp-portal.rulink.io): доверять X-Forwarded-Proto/Host/For
+      # -> redirect_uri формируется как https://idp-portal.rulink.io/signin-oidc
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      IDENTITY__AUTHORITY: ${IDPPORTAL_IDENTITY_AUTHORITY}
+      # confidential-клиент portal (создаёт keycloak-rulink/init/realm-bootstrap.sh) — один и тот
+      # же для OIDC-логина и для сервис-аккаунта Admin REST (client_credentials)
+      IDENTITY__CLIENTID: portal
+      # секрет клиента — та же переменная общего .env стенда, которой init-скрипт создаёт клиента;
+      # в этом репозитории и в .env сервиса секрета нет
+      IDENTITY__CLIENTSECRET: ${PORTAL_CLIENT_SECRET}
+      IDENTITY__REQUIREHTTPSMETADATA: "true"
+      # режим библиотеки IdentityService: Hybrid = UI по cookie, /api/* и Bearer — JWT
+      # (тот же ключ в appsettings.json образа; здесь — явно)
+      IDENTITY__MODE: Hybrid
+      PORTAL__REALM: rulink
+      # Admin REST Keycloak (BaseAddress именованного HttpClient портала)
+      PORTAL__KEYCLOAKBASEURL: ${IDPPORTAL_KEYCLOAKBASEURL}
+      # ключи DataProtection (шифрование cookie сессии, antiforgery) — на mount volume, иначе после
+      # пересоздания контейнера все сессии инвалидны. Путь из appsettings.json образа
+      # (/opt/resources/.aspnet/...) переопределён, чтобы данные не лежали внутри resources/
+      OTECHSERVICE__PERSISTENTKEY: /opt/data-protection-keys
+    # конвенция стенда: рабочая папка сервиса монтируется в /opt (resources/nlog.config ->
+    # /opt/resources/nlog.config читает WebAppServicesExtensions); ключи DataProtection и
+    # файловые логи NLog — в ней же
+    volumes:
+      - /opt/services/idp-portal:/opt
+      - /opt/services/idp-portal/logs:/app/logs
+    # не-root пользователь app (APP_UID=1654) из образа mcr.microsoft.com/dotnet/aspnet — та же
+    # конвенция, что у остальных .NET-сервисов стенда: рабочая папка /opt/services/idp-portal и
+    # каталоги volume принадлежат 1654 (CONTAINERUSER в 12-/update-скриптах), иначе портал не
+    # сможет записать ключи DataProtection и логи
+    user: "1654:1654"
+    healthcheck:
+      # /api/me без токена -> 401 Unauthorized: приложение отвечает, Keycloak не нужен
+      test:
+        - CMD
+        - bash
+        - -c
+        - 'exec 3<>/dev/tcp/127.0.0.1/8080; printf "GET /api/me HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3; grep -q "401 Unauthorized" <&3'
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    logging:
+      driver: "journald"
+      options:
+        tag: "idp-portal"

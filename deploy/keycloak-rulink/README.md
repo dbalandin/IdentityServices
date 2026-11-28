@@ -10,10 +10,13 @@ Deploy scripts for Keycloak-rulink
 Там же на стенде srv-05 опубликованы тестовые приложения:
 - `deploy/idp-test-appweb/` — demopage (examples/demopage): https://idp-test.rulink.io (:11001)
 - `deploy/idp-test-appapi/` — demo-api (examples/demo-api): https://idp-test2.rulink.io (:11002)
+- `deploy/idp-portal/` — портал администратора (src/portal): https://idp-portal.rulink.io (:10013)
 
-Сборка/деплой — см. README внутри каждой папки. Зависимость: в redirectUris клиента
+Сборка/деплой — см. README внутри каждой папки. Зависимости: в redirectUris клиента
 `demo-api` realm rulink должен входить `https://idp-test.rulink.io/*`
-(переменная `DEMO_API_REDIRECT_URIS` + перезапуск init/realm-bootstrap.sh).
+(переменная `DEMO_API_REDIRECT_URIS` + перезапуск init/realm-bootstrap.sh); клиента `portal` —
+`https://idp-portal.rulink.io/*` (`PORTAL_REDIRECT_URIS` / `PORTAL_WEB_ORIGINS`, в compose
+параметризованы `${...}` — пустое значение = dev-значения realm-bootstrap; + перезапуск init).
 
 ## При первом запуске
 Заполняем `envaroments` - заполнить поля 
