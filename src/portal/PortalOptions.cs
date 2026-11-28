@@ -1,20 +1,16 @@
 namespace Portal;
 
 /// <summary>
-/// Конфигурация портала (секция Portal в appsettings / env Portal__*).
-/// Секрет клиента portal в файле конфигурации НЕ хранится — только из окружения:
-/// переменная PORTAL_CLIENT_SECRET (см. .envexample) или Portal__ClientSecret.
+/// Настройки портала вне аутентификации (секция Portal в appsettings / env Portal__*):
+/// подключение к Keycloak Admin REST API от сервис-аккаунта клиента portal.
+/// Параметры аутентификации (Authority, ClientId, ClientSecret) — секция Identity библиотеки
+/// IdentityService (<c>IdentityConfiguration</c>): клиент portal один и тот же для OIDC-логина
+/// и для client_credentials (AdminTokenProvider). Секрет в файле конфигурации не хранится — только env.
 /// </summary>
 public sealed class PortalOptions
 {
-    /// <summary>Realm Keycloak (по умолчанию rulink).</summary>
+    /// <summary>Realm Keycloak (по умолчанию rulink) — путь Admin REST и token endpoint для client_credentials.</summary>
     public string Realm { get; set; } = "rulink";
-
-    /// <summary>OIDC-клиент портала (confidential, task-02).</summary>
-    public string ClientId { get; set; } = "portal";
-
-    /// <summary>Секрет клиента; заполняется из env (PORTAL_CLIENT_SECRET), не из appsettings.</summary>
-    public string? ClientSecret { get; set; }
 
     /// <summary>Базовый URL Keycloak для Admin REST API и client_credentials (dev: http://127.0.0.1:10020).</summary>
     public string KeycloakBaseUrl { get; set; } = "http://127.0.0.1:10020";

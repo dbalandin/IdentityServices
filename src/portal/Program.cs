@@ -1,11 +1,8 @@
 using System.Security.Claims;
 using System.Text.Json;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Diagnostics;
+using IdentityService;
 using NLog;
 using Portal;
 using Portal.Configuration;
@@ -19,6 +16,8 @@ using WebAppServicesExtensions;
 //   • Admin REST — от сервис-аккаунта клиента portal (client_credentials);
 //   • org-изоляция и валидации — PortalAdminService (единственное место инвариантов);
 //   • роли и элементы scope зафиксированы константами ServiceCatalog — создания нет.
+// Аутентификация — библиотека IdentityService (AddRulinkIdentityService, MapRulinkAccount,
+// KeycloakClaims, RealmRolesTransformer): собственных схем и хелперов в портале нет.
 // Секреты: только из окружения (PORTAL_CLIENT_SECRET), в репо/конфиге их нет.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -31,74 +30,28 @@ builder.Services.AddCustomDataProtection(builder.Configuration);
 // Add ForwardedHeaders for proxy support
 builder.Services.AddForwardHeaders();
 
-var identity = builder.Configuration.GetSection("Identity");
-var authority = identity["Authority"]
-    ?? throw new InvalidOperationException("Identity:Authority не задан (env: Identity__Authority)");
+// ── аутентификация — библиотека IdentityService (AddRulinkIdentityService) ────
+// Режим Hybrid (Identity:Mode): /api/* и запросы с Authorization: Bearer — JWT realm rulink
+// (401 без редиректа); UI — cookie + OIDC-логин на Keycloak (code + PKCE). Диспетчер схем,
+// перенос клеймов контракта в сессию (OidcAccessTokenClaims) и realm_access.roles → роли
+// (RealmRolesTransformer) — в библиотеке; собственных схем и хелперов в портале нет.
+// Параметры — секция Identity (appsettings.json / env Identity__*): Authority, ClientId,
+// ClientSecret, SaveTokens=false (токены в cookie порталу не нужны). Ошибки — при старте.
+var identity = IdentityConfiguration.FromConfiguration(builder.Configuration);
 
-var portal = builder.Configuration.GetSection("Portal").Get<PortalOptions>() ?? new PortalOptions();
-portal.ClientSecret ??= Environment.GetEnvironmentVariable("PORTAL_CLIENT_SECRET");
-if (string.IsNullOrWhiteSpace(portal.ClientSecret))
+// Секрет confidential-клиента portal — только из окружения: IDENTITY__CLIENTSECRET, а если он не задан —
+// PORTAL_CLIENT_SECRET (та же переменная .env, которой init-скрипт создаёт клиента, см. .envexample).
+// Нужен и для OIDC-логина, и для client_credentials сервис-аккаунта (AdminTokenProvider).
+identity.ClientSecret ??= Environment.GetEnvironmentVariable("PORTAL_CLIENT_SECRET")?.Trim();
+if (string.IsNullOrWhiteSpace(identity.ClientSecret))
     throw new InvalidOperationException(
-        "Portal:ClientSecret не задан: укажите PORTAL_CLIENT_SECRET в окружении (из .env, см. .envexample)");
+        "Identity:ClientSecret не задан: укажите PORTAL_CLIENT_SECRET (или IDENTITY__CLIENTSECRET) в окружении (из .env, см. .envexample)");
+
+builder.Services.AddRulinkIdentityService(identity);
+
+// Настройки вне аутентификации (Admin REST): секция Portal — Realm, KeycloakBaseUrl
+var portal = builder.Configuration.GetSection("Portal").Get<PortalOptions>() ?? new PortalOptions();
 builder.Services.AddSingleton(portal);
-
-var isHttpAuthority = Uri.TryCreate(authority, UriKind.Absolute, out var authorityUri)
-                     && authorityUri.Scheme != "https";
-
-// ── аутентификация: диспетчер схем (свой, см. PortalAuthHandler) ─────────────
-// /api/* — JWT (401 без редиректа); UI — cookie + OIDC-логин на Keycloak.
-
-builder.Services.AddAuthentication(o =>
-{
-    o.DefaultScheme = PortalAuthHandler.SchemeName;
-    o.DefaultSignOutScheme = OpenIdConnectDefaults.AuthenticationScheme; // logout на IdP
-})
-.AddCookie(CookieAuthenticationDefaults.AuthenticationScheme, o =>
-{
-    o.ExpireTimeSpan = TimeSpan.FromHours(8);
-    o.SlidingExpiration = true;
-})
-// OIDC-логин администратора: confidential-клиент portal (секрет из env)
-.AddOpenIdConnect(OpenIdConnectDefaults.AuthenticationScheme, o =>
-{
-    o.Authority = authority;
-    o.ClientId = portal.ClientId;
-    o.ClientSecret = portal.ClientSecret;
-    o.ResponseType = "code";
-    o.UsePkce = true;
-    o.SaveTokens = false;
-    o.GetClaimsFromUserInfoEndpoint = false; // расширенные клеймы уже в токенах (мапперы task-02)
-    o.SignInScheme = CookieAuthenticationDefaults.AuthenticationScheme; // результат логина — cookie
-    o.RequireHttpsMetadata = !isHttpAuthority;
-    o.MapInboundClaims = false;              // клеймы контракта под своими именами
-    o.TokenValidationParameters = new()
-    {
-        NameClaimType = "preferred_username", // username = email (контракт §3)
-        ValidIssuer = authority,
-    };
-    o.Scope.Clear();
-    o.Scope.Add("openid");
-    o.Scope.Add("profile");
-    o.Scope.Add("email");
-    // organization/groups/services — дефолтные client scope realm'а (task-02)
-})
-// API: Bearer-JWT пользователей realm ( iss+подпись; aud опционален — контракт §3 )
-.AddJwtBearer(JwtBearerDefaults.AuthenticationScheme, o =>
-{
-    o.Authority = authority;
-    o.RequireHttpsMetadata = !isHttpAuthority;
-    o.MapInboundClaims = false;
-    o.TokenValidationParameters = new()
-    {
-        NameClaimType = "preferred_username",
-        ValidIssuer = authority,
-        ValidateAudience = false,
-    };
-});
-
-// схема-диспетчер (IAuthenticationHandler без базового класса — регистрируем напрямую)
-builder.Services.Configure<Microsoft.AspNetCore.Authentication.AuthenticationOptions>(
-    o => o.AddScheme<PortalAuthHandler>(PortalAuthHandler.SchemeName, "Portal: cookie для UI, Bearer для /api"));
 
 // ── авторизация: политики портала ─────────────────────────────────────────────
 // OrgAdmin  — роль admin + клейм organization: управляет СВОЕЙ организацией;
@@ -111,9 +64,6 @@ builder.Services.AddAuthorization(o =>
     o.AddPolicy("SuperAdmin", p => p.RequireAuthenticatedUser().RequireAssertion(ctx =>
         !ctx.User.HasClaim(c => c.Type == KeycloakClaims.OrganizationClaim)));
 });
-
-// realm_access.roles → роли (контракт §7)
-builder.Services.AddSingleton<IClaimsTransformation, RealmRolesTransformer>();
 
 // Admin REST: один именованный HttpClient (BaseAddress из Portal:KeycloakBaseUrl);
 // токен сервис-аккаунта кэширует AdminTokenProvider
@@ -165,6 +115,10 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapRazorPages();
+
+// GET/POST /Account/Logout (Identity:LogoutPath): удаление cookie + завершение сессии в Keycloak
+// (end_session_endpoint), возврат на «/» — входит в redirect URIs клиента portal.
+app.MapRulinkAccount();
 
 // ── API ──────────────────────────────────────────────────────────────────────
 

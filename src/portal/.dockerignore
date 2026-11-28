@@ -1,0 +1,9 @@
+# контекст сборки — src/portal (docker build ... src/portal); bin/obj хоста — не в образ
+**/bin
+**/obj
+tests
+.idea
+.vs
+README.md
+Dockerfile
+.dockerignore

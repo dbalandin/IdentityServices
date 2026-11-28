@@ -1,27 +1,53 @@
-﻿FROM mcr.microsoft.com/dotnet/aspnet:10.0.14 AS base
-USER $APP_UID
+# portal — .NET 10: портал администратора Keycloak (src/portal)
+#
+# Сборка — из корня репозитория IdentityPortal (BuildKit). Аутентификация — библиотека
+# IdentityService и общие библиотеки OTech.Shared (ProjectReference на каталоги вне репозитория),
+# поэтому кроме контекста src/portal нужны именованные контексты с их исходниками:
+#
+#   docker build --build-context identityservice=../IdentityService/IdentityService \
+#                --build-context otech=../../OTech.Shared \
+#     --provenance=false --sbom=false \
+#     -t cr.yandex/crp9et2dv05vocv8pagt/idp-portal:latest src/portal
+#
+# Порядок сборки и деплоя — deploy/idp-portal/README.md.
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+ARG BUILD_CONFIGURATION=Release
+
+# Структура каталогов повторяет относительные ProjectReference из Portal.csproj:
+#   ..\..\..\IdentityService\IdentityService и ..\..\..\..\OTech.Shared\{IngressGate,NlogExtensions,
+#   WebAppServicesExtensions}; транзитивно OTech.Shared: TraceService, UtilityPackage, RandomDataService.
+WORKDIR /src/IdentityPortal/src/portal
+
+# restore по csproj (библиотеки — по их csproj): слой кэшируется при правках кода
+COPY Portal.csproj .
+COPY --from=identityservice IdentityService.csproj /src/IdentityService/IdentityService/
+COPY --from=otech IngressGate/IngressGate.csproj /OTech.Shared/IngressGate/
+COPY --from=otech NlogExtensions/NlogExtensions.csproj /OTech.Shared/NlogExtensions/
+COPY --from=otech WebAppServicesExtensions/WebAppServicesExtensions.csproj /OTech.Shared/WebAppServicesExtensions/
+COPY --from=otech TraceService/TraceService.csproj /OTech.Shared/TraceService/
+COPY --from=otech UtilityPackage/UtilityPackage.csproj /OTech.Shared/UtilityPackage/
+COPY --from=otech RandomDataService/RandomDataService.csproj /OTech.Shared/RandomDataService/
+RUN dotnet restore
+
+# исходники: портал (контекст src/portal — без bin/obj/tests, см. .dockerignore); IdentityService — плоский
+# набор *.cs; проекты OTech.Shared — каталогами целиком: их .dockerignore в корне OTech.Shared действует
+# и для именованного контекста (bin/obj/.idea не попадают в контейнер — там host-пути restore)
+COPY . .
+COPY --from=identityservice *.cs /src/IdentityService/IdentityService/
+COPY --from=otech IngressGate/ /OTech.Shared/IngressGate/
+COPY --from=otech NlogExtensions/ /OTech.Shared/NlogExtensions/
+COPY --from=otech WebAppServicesExtensions/ /OTech.Shared/WebAppServicesExtensions/
+COPY --from=otech TraceService/ /OTech.Shared/TraceService/
+COPY --from=otech UtilityPackage/ /OTech.Shared/UtilityPackage/
+COPY --from=otech RandomDataService/ /OTech.Shared/RandomDataService/
+RUN dotnet publish -c $BUILD_CONFIGURATION -o /app --no-restore /p:UseAppHost=false
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.15 AS final
 WORKDIR /app
+COPY --from=build /app .
 EXPOSE 8080
-
-FROM mcr.microsoft.com/dotnet/sdk:10.0.403 AS build
-ARG BUILD_CONFIGURATION=Release
-WORKDIR /src
-COPY ["Identity.keycloak/src/portal/Portal.csproj", "Identity.keycloak/src/portal/"]
-COPY ["OTech.Shared/NlogExtensions/NlogExtensions.csproj", "OTech.Shared/NlogExtensions/"]
-COPY ["OTech.Shared/WebAppServicesExtensions/WebAppServicesExtensions.csproj", "OTech.Shared/WebAppServicesExtensions/"]
-COPY ["OTech.Shared/IngressGate/IngressGate.csproj", "OTech.Shared/IngressGate/"]
-RUN dotnet restore "Identity.keycloak/src/portal/Portal.csproj"
-
-COPY ["OTech.Shared/", "OTech.Shared/"]
-COPY ["Identity.keycloak/src/portal", "Identity.keycloak/src/portal"]
-WORKDIR "/src/Identity.keycloak/src/portal"
-RUN dotnet build "./Portal.csproj" -c $BUILD_CONFIGURATION -o /app/build
-
-FROM build AS publish
-ARG BUILD_CONFIGURATION=Release
-RUN dotnet publish "./Portal.csproj" -c $BUILD_CONFIGURATION -o /app/publish /p:UseAppHost=false
-
-FROM base AS final
-WORKDIR /app
-COPY --from=publish /app/publish .
+# не-root пользователь app (APP_UID=1654) — от него работает контейнер на стенде (user в compose
+# тот же uid): владелец /opt/services/idp-portal и каталогов volume (ключи DataProtection, логи)
+USER $APP_UID
+# контейнер слушает 8080 (ASPNETCORE_HTTP_PORTS в образе); порт хоста — в docker-compose (127.0.0.1:10013:8080)
 ENTRYPOINT ["dotnet", "Portal.dll"]

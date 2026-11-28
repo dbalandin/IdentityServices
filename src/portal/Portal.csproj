@@ -15,13 +15,16 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.14" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.14" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <ProjectReference Include="..\..\..\OTech.Shared\NlogExtensions\NlogExtensions.csproj" />
-    <ProjectReference Include="..\..\..\OTech.Shared\WebAppServicesExtensions\WebAppServicesExtensions.csproj" />
+    <!-- Аутентификация Keycloak (OIDC-логин UI, JWT Bearer для /api, realm-роли, хелперы клеймов) — библиотека
+         IdentityService: ProjectReference на соседний каталог вне репозитория. Пакеты
+         Microsoft.AspNetCore.Authentication.JwtBearer/OpenIdConnect приходят из неё транзитивно (10.0.15) —
+         напрямую в проекте не подключать (иначе NU1605 — понижение версии).
+         OTech.Shared — четыре уровня вверх (D:/dev/rulink/OTech.Shared); IngressGate входит и транзитивно
+         через WebAppServicesExtensions. -->
+    <ProjectReference Include="..\..\..\IdentityService\IdentityService\IdentityService.csproj" />
+    <ProjectReference Include="..\..\..\..\OTech.Shared\IngressGate\IngressGate.csproj" />
+    <ProjectReference Include="..\..\..\..\OTech.Shared\NlogExtensions\NlogExtensions.csproj" />
+    <ProjectReference Include="..\..\..\..\OTech.Shared\WebAppServicesExtensions\WebAppServicesExtensions.csproj" />
   </ItemGroup>
 
   <ItemGroup>

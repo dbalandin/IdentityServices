@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using IdentityService;
 using Portal;
 
 namespace Portal.KeycloakAdmin;
@@ -287,19 +288,22 @@ public sealed class KeycloakAdminClient
     }
 }
 
-/// <summary>Кэш service-токена клиентa portal (client_credentials): один на процесс, обновляется до истечения.</summary>
+/// <summary>Кэш service-токена клиентa portal (client_credentials): один на процесс, обновляется до истечения.
+/// Учётные данные клиента — те же, что для OIDC-логина (<see cref="IdentityConfiguration"/>).</summary>
 public sealed class AdminTokenProvider
 {
     private readonly HttpClient _http;
     private readonly PortalOptions _opt;
+    private readonly IdentityConfiguration _identity;
     private readonly SemaphoreSlim _lock = new(1, 1);
     private string? _token;
     private DateTimeOffset _expiresAt;
 
-    public AdminTokenProvider(IHttpClientFactory factory, PortalOptions opt)
+    public AdminTokenProvider(IHttpClientFactory factory, PortalOptions opt, IdentityConfiguration identity)
     {
         _http = factory.CreateClient("keycloak-admin");
         _opt = opt;
+        _identity = identity;
     }
 
     public async Task<string> GetAccessTokenAsync(CancellationToken ct)
@@ -315,16 +319,17 @@ public sealed class AdminTokenProvider
             var form = new Dictionary<string, string>
             {
                 ["grant_type"] = "client_credentials",
-                ["client_id"] = _opt.ClientId,
-                ["client_secret"] = _opt.ClientSecret
-                    ?? throw new InvalidOperationException("Portal:ClientSecret не задан (env PORTAL_CLIENT_SECRET)"),
+                ["client_id"] = _identity.ClientId,
+                ["client_secret"] = _identity.ClientSecret
+                    ?? throw new InvalidOperationException(
+                        "Identity:ClientSecret не задан (env PORTAL_CLIENT_SECRET / IDENTITY__CLIENTSECRET)"),
             };
             using var resp = await _http.PostAsync(
                 $"{baseUri}/realms/{_opt.Realm}/protocol/openid-connect/token",
                 new FormUrlEncodedContent(form), ct);
             if (!resp.IsSuccessStatusCode)
                 throw new KeycloakAdminException(
-                    $"client_credentials для {_opt.ClientId}: Keycloak ответил {resp.StatusCode}");
+                    $"client_credentials для {_identity.ClientId}: Keycloak ответил {resp.StatusCode}");
             using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
             _token = doc.RootElement.GetProperty("access_token").GetString()
                 ?? throw new KeycloakAdminException("token endpoint не вернул access_token");

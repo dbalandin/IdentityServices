@@ -8,9 +8,11 @@ org-изоляция — в логике портала (`PortalAdminService` �
 
 | Компонент | Что делает |
 |---|---|
-| OIDC-логин (UI) | confidential-клиент `portal` (создаётся init-скриптом task-02); cookie-сессия |
-| API `/api/*` | Bearer-JWT realm `rulink` (проверка iss+подпись; aud опционален — контракт §3) |
-| Admin REST | сервис-аккаунт клиента `portal` (client_credentials, `AdminTokenProvider` кэширует токен) |
+| Аутентификация | библиотека `IdentityService` (каталог `../IdentityService` рядом с репозиторием): `AddRulinkIdentityService` в режиме **Hybrid** — диспетчер схем, cookie + OIDC, JWT Bearer, `RealmRolesTransformer` (realm-роли), перенос клеймов контракта в сессию, хелперы `KeycloakClaims`. Собственных схем и хелперов в портале нет; параметры — секция `Identity` (см. «Конфигурация») |
+| OIDC-логин (UI) | confidential-клиент `portal` (создаётся init-скриптом task-02): authorization code + PKCE; cookie-сессия `rulink_idp` (8 ч, sliding), `SaveTokens=false` — токены порталу не нужны. Роли и `organization` довносятся из access-токена, если их нет в ID-токене (`OidcAccessTokenClaims`), поэтому политики UI не зависят от мапперов realm |
+| Выход | `POST /Account/Logout` — эндпоинт библиотеки (`MapRulinkAccount`): удаление cookie + завершение сессии в Keycloak (`end_session_endpoint`), возврат на `/` |
+| API `/api/*` | Bearer-JWT realm `rulink` (подпись + `iss`; `Audience` пуст — `aud` не проверяется, контракт §3). Запрос с заголовком `Authorization: Bearer` на любом маршруте тоже аутентифицируется JWT: невалидный токен — 401 вместо редиректа на логин |
+| Admin REST | сервис-аккаунт того же клиента `portal` (client_credentials; `AdminTokenProvider` кэширует токен, учётные данные — `Identity:ClientId/ClientSecret`); адрес Admin REST — `Portal:KeycloakBaseUrl` |
 | Инварианты | `PortalAdminService`: org-изоляция (403), `services ⊆ availableServices` (400), фиксированные роли/сервисы, префикс групп `<org>-` |
 
 Запреты (PRD FR 6): портал **не позволяет** создавать realm-роли (только `user`/`admin`/`auditor`)
@@ -28,16 +30,42 @@ dotnet run --urls http://127.0.0.1:10030
 ```
 
 - Портал: http://127.0.0.1:10030 (redirect URI `http://127.0.0.1:10030/*` — дефолт
-  `PORTAL_REDIRECT_URIS` из `.envexample`,task-02)
+  `PORTAL_REDIRECT_URIS` из `.envexample`,task-02; он же покрывает `/signin-oidc` и возврат
+  после выхода `/signout-callback-oidc`)
 - Вход: админ организации — `alice@orga.example.com` (orga) / `dave@orgb.example.com` (orgb);
   суперадмин — `root@rulink.example` (пароли — `INIT_DEMO_PASSWORD` из `.env`)
-- Конфиг: `appsettings.json` + env `Identity__Authority`, `Portal__KeycloakBaseUrl`,
-  `Portal__ClientSecret` (альтернатива `PORTAL_CLIENT_SECRET`)
+- Выход — «Выход» в шапке (`POST /Account/Logout`)
 
-Контейнер: есть `Dockerfile` (SDK→ASP.NET 10). В compose портал фазы 1 **не включён**:
-внутри compose-сети discovery Keycloak отдаётся по внутреннему адресу `keycloak:8080`,
-а issuer/redirect — по `127.0.0.1:10020` (hostname v2) — связка требует проверки владельца
-на живом окружении; dev-режим фазы 1 — `dotnet run` на хосте (как demo-api/demopage).
+### Конфигурация
+
+Аутентификация — секция `Identity` библиотеки (`appsettings.json`, переопределяется env `Identity__*`):
+
+| Ключ | Значение | Что |
+|---|---|---|
+| `Authority` | `http://127.0.0.1:10020/realms/rulink` | адрес realm: issuer токенов, discovery/JWKS, OIDC-эндпоинты |
+| `Mode` | `Hybrid` | `/api/*` и запросы с Bearer — JWT, остальное — cookie + OIDC-логин |
+| `ClientId` | `portal` | confidential-клиент: OIDC-логин и client_credentials сервис-аккаунта |
+| `ClientSecret` | только env | `IDENTITY__CLIENTSECRET`; если не задан — `PORTAL_CLIENT_SECRET` (та же переменная `.env`, которой init-скрипт создаёт клиента). Без секрета портал не стартует |
+| `SaveTokens` | `false` | access/refresh-токены в cookie не сохраняются (порталу не нужны; cookie меньше; при выходе клиент передаётся в Keycloak как `client_id`) |
+
+Прочие ключи (`ApiPathPrefixes`, `CookieName`, `CookieLifetime`, `LogoutPath`…) — значения по умолчанию
+библиотеки (см. её README). Настройки вне аутентификации — секция `Portal`: `Realm` (`rulink`),
+`KeycloakBaseUrl` (адрес Admin REST; env `Portal__*`).
+
+Неверный секрет (в отличие от отсутствующего) на старте не виден: портал запускается, но первый же логин
+падает с 500 — `OpenIdConnectProtocolException: invalid_request, Authentication failed` (так Keycloak 26
+отвечает 401 на push-авторизацию, PAR, конфиденциальному клиенту с неверным секретом).
+
+Контейнер: `Dockerfile` (SDK → ASP.NET Core 10.0.15, не-root) собирает проект через именованные
+контексты BuildKit — `IdentityService` и `OTech.Shared` лежат вне репозитория (команда сборки —
+`deploy/idp-portal/README.md`). Деплой на стенд srv-05 — https://idp-portal.rulink.io (порт
+`127.0.0.1:10013`): папка `deploy/idp-portal/` (compose-фрагмент общего `rulink-compose`, nginx-сайт,
+скрипты `11-/12-/update-`, `resources/nlog.config`). В dev-compose фазы 1 портал по-прежнему
+не включён (issuer/redirect по `127.0.0.1:10020`, hostname v2) — dev-режим `dotnet run` на хосте.
+В контейнере важно: `/opt` монтируется с рабочей папки сервиса (`resources/nlog.config`);
+при наличии `resources/appsettings.json` приложение читает **только** его + env (сброс источников
+в `WebAppServicesExtensions.AddCustomConfiguration`); ключи DataProtection — на volume
+(`OTECHSERVICE__PERSISTENTKEY=/opt/data-protection-keys`), контейнер работает от uid 1000.
 
 ## API
 
@@ -71,7 +99,14 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:10030/api/users/<dave-
 ## Тесты
 
 ```bash
-dotnet test src/portal/tests/Portal.Tests     # 20/20: изоляция, валидации, суперадмин, UI-challenge
+dotnet test src/portal/tests/Portal.Tests     # 29/29 — без Keycloak (мок IdP + мок Admin REST)
 ```
+
+- `PortalApiTests` (20): орг-изоляция, валидации, суперадмин, анонимный `/api` → 401, UI-challenge → редирект на IdP.
+- `PortalAuthTests` (9) — то, что даёт библиотека: настоящий OIDC-вход (code flow через мок-Keycloak:
+  обмен кода с секретом клиента и PKCE, клеймы контракта из access-токена → политика OrgAdmin в UI),
+  выход `/Account/Logout` (редирект на `end_session_endpoint`, удаление cookie), заголовок Bearer
+  вне `/api` → 401 вместо редиректа, старт без секрета клиента.
+
 
 Интеграционные тесты против живого Keycloak + портала — `tests/Identity.IntegrationTests` (task-08).

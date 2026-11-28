@@ -10,7 +10,7 @@
 |---|---|
 | `deploy` | запуск сервиса: `docker-compose.yml` (Keycloak 26.x + внешний PostgreSQL), `init-realm.sh` → идемпотентный bootstrap realm `rulink` (`init/realm-bootstrap.sh`), `verify.sh` (ручная сверка JWT) |
 | `docs` | `PRD.md`, `Plan.md` (фаза 1), `tasks/` (task-00…09), `CHANGELOG.md`, `contracts/jwt-claims.md` (эталон JWT), `integrations/` (инструкции P2/P3 потребителям) |
-| `src/portal` | портал администратора — ASP.NET Core **.NET 10** поверх Keycloak Admin REST API (клиент `portal`, org-изоляция в логике портала, task-07) |
+| `src/portal` | портал администратора — ASP.NET Core **.NET 10** поверх Keycloak Admin REST API (клиент `portal`, org-изоляция в логике портала, task-07); аутентификация — библиотека `IdentityService` (секция `Identity`, тот же ProjectReference на `../IdentityService`) |
 | `examples/demo-api` | демо resource-server .NET 10 (контракт JWT, роли, группы; P2/P3) + `examples/demopage` — демо-сайт (OIDC-логин); аутентификация обоих — библиотека `IdentityService` (ProjectReference на каталог `../IdentityService`, вне репозитория) |
 | `tests/Identity.IntegrationTests` | интеграционные тесты живого окружения: контракт JWT, орг-изоляция портала, безопасность (task-08) |
 
@@ -38,7 +38,7 @@ docker compose --env-file ../.env up -d && ./init-realm.sh
 # тесты без живого окружения (моки):
 dotnet test examples/demo-api/tests/DemoApi.Tests   # 21 (контракт JWT/эндпоинты, мок-authority)
 dotnet test examples/demopage/tests/Demopage.Tests  # 19 (OIDC-логин/выход + настоящий code flow через мок IdP, мок demo-api)
-dotnet test src/portal/tests/Portal.Tests           # 20 (орг-изоляция портала, мок Admin REST)
+dotnet test src/portal/tests/Portal.Tests           # 29 (орг-изоляция портала, OIDC-вход/выход через IdentityService; мок IdP + мок Admin REST)
 
 # интеграционные тесты живого окружения (сами skip, если не поднято; tests/README.md):
 set -a; . ./.env; set +a

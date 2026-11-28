@@ -1,0 +1,16 @@
+# ============================================================
+# idp-portal (портал администратора) — переменные docker-compose
+# (docker compose rulink-compose читает их из .env стенда)
+# Секретов здесь нет: секрет confidential-клиента portal — PORTAL_CLIENT_SECRET
+# общего .env стенда (им keycloak-rulink/init/realm-bootstrap.sh создаёт клиента,
+# compose сервиса берёт ${PORTAL_CLIENT_SECRET}).
+# Скопировать в .env: cp envexample .env
+# ============================================================
+
+# issuer realm rulink (публичный URL Keycloak стенда srv-05):
+# OIDC-логин UI и валидация JWT для /api/* — из контейнера идёт через nginx (hairpin)
+IDPPORTAL_IDENTITY_AUTHORITY=https://idp.rulink.io/realms/rulink
+
+# Keycloak Admin REST (BaseAddress именованного HttpClient портала; токен —
+# client_credentials клиента portal)
+IDPPORTAL_KEYCLOAKBASEURL=https://idp.rulink.io
