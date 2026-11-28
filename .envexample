@@ -40,7 +40,9 @@ SMTP_FROM=no-reply@rulink.example
 SMTP_STARTTLS=false
 
 # --- Клиенты realm rulink (создаются init-скриптом, task-02) ---
-# portal (confidential, сервис-аккаунт для Admin REST) — секрет обязателен
+# portal (confidential: OIDC-логин + сервис-аккаунт для Admin REST) — секрет обязателен.
+#     Им же портал аутентифицируется в Keycloak как клиент: приложение читает его как
+#     Identity:ClientSecret (фолбэк PORTAL_CLIENT_SECRET, см. src/portal/README.md)
 PORTAL_CLIENT_SECRET=change-me-portal-client-secret
 # demo-api — public-клиент, секрет в OIDC-потоках не используется
 # (переменная зарезервирована для сервис-сервис сценариев)
