@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using IdentityService;
 using Portal.KeycloakAdmin;
 
 namespace Portal;

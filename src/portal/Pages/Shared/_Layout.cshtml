@@ -1,3 +1,4 @@
+@inject IdentityConfiguration Identity
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -11,6 +12,8 @@
         header { background:#0f172a; color:#fff; padding:.7rem 1.2rem; display:flex; gap:1.5rem; align-items:center; }
         header a { color:#dbeafe; text-decoration:none; font-size:.95rem; }
         header a:hover { color:#fff; }
+        header button { background:none; padding:0; border-radius:0; color:#dbeafe; font-size:.95rem; } /* «Выход» — как ссылка */
+        header button:hover { color:#fff; }
         header .brand { font-weight:600; font-size:1.05rem; color:#fff; }
         header .spacer { flex:1; }
         main { max-width:960px; margin:1.5rem auto; padding:0 1rem; }
@@ -44,7 +47,10 @@
         }
         <span class="spacer"></span>
         <span class="muted" style="color:#93c5fd">@User.Identity?.Name</span>
-        <a asp-page="/Logout">Выход</a>
+        @* выход — POST-формой на эндпоинт библиотеки (MapRulinkAccount): cookie + сессия Keycloak; POST — чтобы выход нельзя было вызвать картинкой/ссылкой *@
+        <form method="post" action="@Identity.LogoutPath" class="inline">
+            <button type="submit">Выход</button>
+        </form>
     }
 </header>
 <main>
