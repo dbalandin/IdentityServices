@@ -38,7 +38,8 @@ function copyResources() {
     echo "Copy resources to config and service folders"
     sudo mkdir -p "${CONFIG_DIR}/resources"
     sudo cp -r "resources/." "${CONFIG_DIR}/resources/"
-    sudo cp -r "resources/." "${SERVICE_DIR}/"
+    sudo mkdir -p "${SERVICE_DIR}/resources"
+    sudo cp -r "resources/." "${SERVICE_DIR}/resources/"
     echo "-------------------------------"
     echo ""
 }

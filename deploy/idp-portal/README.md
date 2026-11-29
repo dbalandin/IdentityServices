@@ -79,6 +79,10 @@ sudo /opt/services/z-config/update-compose.sh    # перезапустить co
    ```
    Без этого OIDC-challenge падает с 500 `OpenIdConnectProtocolException: invalid_request,
    Invalid parameter: redirect_uri` — Keycloak 26 проверяет redirect_uri уже на PAR.
+   Так сделано при первом деплое (2026-11-29): переменные добавлены в `.env` сервиса до `12-`скрипта
+   (он долепил их в общий `.env`), секция `keycloak` в `compose.yaml` стенда параметризована `${...}`.
+   Прямой запрос `GET /` с Host `127.0.0.1:10013` даёт ту же ошибку 500 — Host не в redirect URIs;
+   проверять через публичный URL.
 2. **`PORTAL_CLIENT_SECRET`** в общем `.env` — значение секрета клиента `portal` на стенде (init-скрипт
    тем же значением клиента обновляет). Неверный секрет: портал стартует, но первый логин падает
    с 500 (PAR 401 «Authentication failed»).
