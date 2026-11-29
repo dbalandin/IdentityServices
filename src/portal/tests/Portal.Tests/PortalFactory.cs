@@ -109,11 +109,13 @@ public sealed class PortalFactory : WebApplicationFactory<Program>
         return CookieHeader(callback);
     }
 
-    /// <summary>Cookie ответа одним заголовком (только непустые значения — cookie сессии, не удалённые служебные).</summary>
-    private static string CookieHeader(HttpResponseMessage response)
-        => string.Join("; ", response.Headers.GetValues("Set-Cookie")
-            .Select(c => c.Split(';')[0])
-            .Where(c => !c.EndsWith("=", StringComparison.Ordinal)));
+    /// <summary>Cookie ответа одним заголовком (только непустые значения — cookie сессии, не удалённые служебные); без Set-Cookie — пусто.</summary>
+    public static string CookieHeader(HttpResponseMessage response)
+        => response.Headers.TryGetValues("Set-Cookie", out var values)
+            ? string.Join("; ", values
+                .Select(c => c.Split(';')[0])
+                .Where(c => !c.EndsWith("=", StringComparison.Ordinal)))
+            : "";
 
     public static HttpRequestMessage WithCookie(HttpRequestMessage request, string cookie)
     {

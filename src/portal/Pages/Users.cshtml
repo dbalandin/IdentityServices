@@ -9,7 +9,7 @@
 
 <table>
     <thead>
-        <tr><th>Email (username)</th><th>Имя</th><th>Фамилия</th><th>Сервисы</th><th>Активен</th></tr>
+        <tr><th>Email (username)</th><th>Имя</th><th>Фамилия</th><th>Сервисы</th><th>Активен</th><th></th></tr>
     </thead>
     <tbody>
         @foreach (var u in Model.Users)
@@ -20,11 +20,12 @@
                 <td>@u.LastName</td>
                 <td>@string.Join(", ", u.Services)</td>
                 <td>@(u.Enabled ? "да" : "нет")</td>
+                <td><a class="btn" asp-page="/Users/Edit" asp-route-id="@u.Id">редактировать</a></td>
             </tr>
         }
         @if (Model.Users.Count == 0)
         {
-            <tr><td colspan="5" class="muted">пользователей нет</td></tr>
+            <tr><td colspan="6" class="muted">пользователей нет</td></tr>
         }
     </tbody>
 </table>

@@ -177,18 +177,27 @@ public sealed class PortalAdminService
         var org = await RequireAdminOrgAsync(admin, ct);
         await EnsureOwnOrgMemberAsync(org.Id!, userId, ct);
 
-        var user = await _kc.GetUserAsync(userId, ct);
-
-        if (req.FirstName is not null) user.FirstName = req.FirstName.Trim();
-        if (req.LastName is not null) user.LastName = req.LastName.Trim();
-        if (req.Enabled is { } enabled) user.Enabled = enabled;
-
-        // services (инвариант 3): замена целиком
+        // — валидация всего запроса ДО первой записи (страница /Users/{id} сохраняет профиль, роль, группы и сервисы
+        //   одним запросом): ошибка в любом поле не оставляет частично применённых изменений —
+        if (req.Role is not null && !ServiceCatalog.IsKnownRole(req.Role))
+            throw new PortalValidationException($"роль '{req.Role}' вне фиксированного набора: {string.Join(", ", ServiceCatalog.Roles)}");
+        IReadOnlyList<string>? services = null;
         if (req.Services is not null)
         {
             var errors = new List<string>();
-            var services = ValidateServices(req.Services, org, errors);
+            services = ValidateServices(req.Services, org, errors);
             if (errors.Count > 0) throw new PortalValidationException("services не прошёл валидацию", errors);
+        }
+        List<KcGroup>? groups = req.Groups is not null
+            ? await ResolveOwnOrgGroupsAsync(org, req.Groups, ct) : null;
+
+        // — профиль + services (инвариант 3): замена целиком —
+        var user = await _kc.GetUserAsync(userId, ct);
+        if (req.FirstName is not null) user.FirstName = req.FirstName.Trim();
+        if (req.LastName is not null) user.LastName = req.LastName.Trim();
+        if (req.Enabled is { } enabled) user.Enabled = enabled;
+        if (services is not null)
+        {
             user.Attributes ??= new();
             user.Attributes["services"] = [string.Join(' ', services)];
         }
@@ -197,8 +206,6 @@ public sealed class PortalAdminService
         // роль (инвариант 2): прикладные роли заменяются на user + выбранную
         if (req.Role is not null)
         {
-            if (!ServiceCatalog.IsKnownRole(req.Role))
-                throw new PortalValidationException($"роль '{req.Role}' вне фиксированного набора: {string.Join(", ", ServiceCatalog.Roles)}");
             var desired = new List<string> { "user" };
             if (req.Role != "user") desired.Add(req.Role);
             var current = (await _kc.GetUserRealmRolesAsync(userId, ct))
@@ -216,15 +223,14 @@ public sealed class PortalAdminService
         }
 
         // группы (инвариант 4): замена целиком, только группы своей организации
-        if (req.Groups is not null)
+        if (groups is not null)
         {
-            var desired = await ResolveOwnOrgGroupsAsync(org, req.Groups, ct);
             var current = await _kc.GetUserGroupsAsync(userId, ct);
-            var desiredIds = desired.Select(g => g.Id!).ToHashSet();
+            var desiredIds = groups.Select(g => g.Id!).ToHashSet();
             foreach (var g in current.Where(g => !desiredIds.Contains(g.Id!)))
                 await _kc.RemoveUserFromGroupAsync(userId, g.Id!, ct);
             var currentIds = current.Select(g => g.Id!).ToHashSet();
-            foreach (var g in desired.Where(g => !currentIds.Contains(g.Id!)))
+            foreach (var g in groups.Where(g => !currentIds.Contains(g.Id!)))
                 await _kc.AddUserToGroupAsync(userId, g.Id!, ct);
         }
 

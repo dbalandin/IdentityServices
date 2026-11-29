@@ -14,6 +14,7 @@ org-изоляция — в логике портала (`PortalAdminService` �
 | API `/api/*` | Bearer-JWT realm `rulink` (подпись + `iss`; `Audience` пуст — `aud` не проверяется, контракт §3). Запрос с заголовком `Authorization: Bearer` на любом маршруте тоже аутентифицируется JWT: невалидный токен — 401 вместо редиректа на логин |
 | Admin REST | сервис-аккаунт того же клиента `portal` (client_credentials; `AdminTokenProvider` кэширует токен, учётные данные — `Identity:ClientId/ClientSecret`); адрес Admin REST — `Portal:KeycloakBaseUrl` |
 | Инварианты | `PortalAdminService`: org-изоляция (403), `services ⊆ availableServices` (400), фиксированные роли/сервисы, префикс групп `<org>-` |
+| Страницы UI | `/` обзор · `/Users` список + создание (в строке кнопка «редактировать») · `/Users/{id}` карточка пользователя: имя/фамилия, активность, роль, группы, сервисы (заменяются целиком), установка пароля (`Pages/Users/Edit.cshtml`; те же `PortalAdminService`, что и `PUT /api/users/{id}`, ошибки валидации — в форме, чужая организация → 403) · `/Groups` · `/Organizations` (суперадмин) |
 
 Запреты (PRD FR 6): портал **не позволяет** создавать realm-роли (только `user`/`admin`/`auditor`)
 и элементы scope (каталог фиксирован константами `ServiceCatalog`). Суперадмин — аутентифицированный
@@ -99,7 +100,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:10030/api/users/<dave-
 ## Тесты
 
 ```bash
-dotnet test src/portal/tests/Portal.Tests     # 29/29 — без Keycloak (мок IdP + мок Admin REST)
+dotnet test src/portal/tests/Portal.Tests     # 38/38 — без Keycloak (мок IdP + мок Admin REST)
 ```
 
 - `PortalApiTests` (20): орг-изоляция, валидации, суперадмин, анонимный `/api` → 401, UI-challenge → редирект на IdP.
@@ -107,6 +108,10 @@ dotnet test src/portal/tests/Portal.Tests     # 29/29 — без Keycloak (мо�
   обмен кода с секретом клиента и PKCE, клеймы контракта из access-токена → политика OrgAdmin в UI),
   выход `/Account/Logout` (редирект на `end_session_endpoint`, удаление cookie), заголовок Bearer
   вне `/api` → 401 вместо редиректа, старт без секрета клиента.
+- `PortalUserEditPageTests` (9) — страница `/Users/{id}` после настоящего OIDC-входа: кнопка в списке,
+  данные пользователя в форме, «Сохранить» (профиль/роль/группы/сервисы; PRG + баннер TempData), ошибка
+  валидации без частичных изменений, antiforgery (POST без токена → 400), установка пароля,
+  чужая организация и суперадмин → 403. Формы отправляются как из браузера (cookie antiforgery/TempData).
 
 
 Интеграционные тесты против живого Keycloak + портала — `tests/Identity.IntegrationTests` (task-08).

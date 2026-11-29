@@ -23,7 +23,7 @@
     else if (Model.IsOrgAdmin)
     {
         <ul>
-            <li><a asp-page="/Users">Пользователи</a> — список и создание (email, роль, группы, сервисы, временный пароль)</li>
+            <li><a asp-page="/Users">Пользователи</a> — список, создание и редактирование (email, роль, группы, сервисы, пароль)</li>
             <li><a asp-page="/Groups">Группы</a> — список и создание (префикс организации добавляется автоматически)</li>
         </ul>
     }
@@ -39,7 +39,7 @@
 <div class="card">
     <h2 style="margin-top:0">API</h2>
     <p class="muted">Тот же функционал — REST: <code>GET /api/users</code>, <code>POST /api/users</code>,
-       <code>GET/POST/DELETE /api/groups</code>, <code>POST /api/users/{id}/password</code>,
+       <code>GET/PUT /api/users/{id}</code>, <code>GET/POST/DELETE /api/groups</code>, <code>POST /api/users/{id}/password</code>,
        суперадмин — <code>/api/organizations</code>. Авторизация — Bearer-JWT realm rulink.
        Org-изоляция: доступ к чужой организации → 403.</p>
 </div>
