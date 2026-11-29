@@ -41,8 +41,8 @@ public class OrganizationsModel : PageModel
     {
         try
         {
-            await _svc.CreateOrganizationAsync(User, Alias, Name, CreateServices, ct);
-            TempData["Ok"] = $"организация {Alias} создана";
+            var org = await _svc.CreateOrganizationAsync(User, Alias, Name, CreateServices, ct);
+            TempData["Ok"] = $"Организация {org.Alias} создана (availableServices: {string.Join(", ", org.AvailableServices)}).";
         }
         catch (PortalValidationException ex)
         {
@@ -62,7 +62,7 @@ public class OrganizationsModel : PageModel
         try
         {
             var org = await _svc.UpdateOrganizationAsync(User, UpdateAlias, null, UpdateServices, ct);
-            TempData["Ok"] = $"availableServices организации {org.Alias}: {string.Join(", ", org.AvailableServices)}";
+            TempData["Ok"] = $"Организация {org.Alias}: availableServices обновлены — {string.Join(", ", org.AvailableServices)}.";
         }
         catch (PortalValidationException ex)
         {

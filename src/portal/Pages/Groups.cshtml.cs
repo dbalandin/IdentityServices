@@ -40,7 +40,7 @@ public class GroupsModel : PageModel
         try
         {
             var g = await _svc.CreateGroupAsync(User, Name, ct);
-            TempData["Ok"] = $"группа {g.Name} создана";
+            TempData["Ok"] = $"Группа {g.Name} создана.";
         }
         catch (PortalValidationException ex)
         {
@@ -59,8 +59,8 @@ public class GroupsModel : PageModel
     {
         try
         {
-            await _svc.DeleteGroupAsync(User, id, ct);
-            TempData["Ok"] = "группа удалена";
+            var name = await _svc.DeleteGroupAsync(User, id, ct);
+            TempData["Ok"] = $"Группа {name} удалена.";
         }
         catch (Exception ex)
         {

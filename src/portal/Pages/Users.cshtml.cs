@@ -53,7 +53,7 @@ public class UsersModel : PageModel
                 Email, FirstName, LastName, Role,
                 SelectedGroups, SelectedServices, Password, TemporaryPassword: true);
             var id = await _svc.CreateUserAsync(User, req, ct);
-            TempData["Ok"] = $"пользователь {Email} создан (id {id})";
+            TempData["Ok"] = CreatedMessage(id, req);
         }
         catch (PortalValidationException ex)
         {
@@ -67,6 +67,20 @@ public class UsersModel : PageModel
         }
         return RedirectToPage();
     }
+
+    /// <summary>Зелёная плашка после создания: что назначено и что делать дальше (пароль не задан — задать на странице пользователя).</summary>
+    private string CreatedMessage(string id, CreateUserRequest req)
+    {
+        var role = string.IsNullOrWhiteSpace(req.Role) ? "user" : req.Role.Trim();
+        var text = $"Пользователь {(req.Email ?? "").Trim().ToLowerInvariant()} создан (id {id}). " +
+                   $"Роль: {role}; группы: {OrDash(req.Groups)}; сервисы: {OrDash(req.Services)}.";
+        return text + (req.Password is { Length: > 0 }
+            ? " Установлен временный пароль — при первом входе пользователь сменит его сам."
+            : " Пароль не задан — задайте его на странице пользователя (кнопка «редактировать»).");
+    }
+
+    private static string OrDash(IReadOnlyList<string> items)
+        => items.Count == 0 ? "—" : string.Join(", ", items);
 
     private async Task<IReadOnlyList<string>> GetOrgServicesAsync(CancellationToken ct)
     {

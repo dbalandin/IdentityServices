@@ -172,8 +172,14 @@ public sealed class FakeKeycloakAdmin
                     var userId = body.RootElement.GetString()!;
                     if (!s.Users.ContainsKey(userId))
                         return new HttpResponseMessage(HttpStatusCode.NotFound);
+                    if (s.Users[userId].OrgId == org.Id)
+                        return new HttpResponseMessage(HttpStatusCode.Conflict); // KC: already a member
                     s.Users[userId] = s.Users[userId] with { OrgId = org.Id };
-                    return NoContent();
+                    // как Keycloak 26 (OrganizationResource.addMember): 201 Created + Location — не 204, как у PUT/DELETE
+                    return new HttpResponseMessage(HttpStatusCode.Created)
+                    {
+                        Headers = { Location = new Uri($"{admin}/organizations/{org.Id}/members/{userId}", UriKind.Relative) },
+                    };
                 }
                 if (parts.Length == 4 && parts[2] == "members" && method == "GET")
                 {

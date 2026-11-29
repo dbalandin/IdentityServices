@@ -93,7 +93,7 @@ public class EditModel : PageModel
         {
             var req = new UpdateUserRequest(FirstName, LastName, Enabled, Role, SelectedGroups, SelectedServices);
             await _svc.UpdateUserAsync(User, Id, req, ct);
-            TempData["Ok"] = "изменения сохранены";
+            TempData["Ok"] = "Изменения пользователя сохранены (имя, активность, роль, группы, сервисы).";
             return RedirectToPage(new { id = Id });
         }
         catch (PortalValidationException ex)
@@ -119,8 +119,8 @@ public class EditModel : PageModel
         {
             await _svc.SetPasswordAsync(User, Id, NewPassword ?? "", TemporaryPassword, ct);
             TempData["Ok"] = TemporaryPassword
-                ? "временный пароль установлен — при первом входе пользователь должен будет сменить его"
-                : "пароль установлен";
+                ? "Временный пароль установлен — при первом входе пользователь должен будет сменить его."
+                : "Пароль пользователя установлен.";
         }
         catch (PortalValidationException ex)
         {

@@ -100,7 +100,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:10030/api/users/<dave-
 ## Тесты
 
 ```bash
-dotnet test src/portal/tests/Portal.Tests     # 38/38 — без Keycloak (мок IdP + мок Admin REST)
+dotnet test src/portal/tests/Portal.Tests     # 41/41 — без Keycloak (мок IdP + мок Admin REST)
 ```
 
 - `PortalApiTests` (20): орг-изоляция, валидации, суперадмин, анонимный `/api` → 401, UI-challenge → редирект на IdP.
@@ -112,6 +112,10 @@ dotnet test src/portal/tests/Portal.Tests     # 38/38 — без Keycloak (мо�
   данные пользователя в форме, «Сохранить» (профиль/роль/группы/сервисы; PRG + баннер TempData), ошибка
   валидации без частичных изменений, antiforgery (POST без токена → 400), установка пароля,
   чужая организация и суперадмин → 403. Формы отправляются как из браузера (cookie antiforgery/TempData).
+- `PortalUsersPageTests` (3) — форма «Создать пользователя» на `/Users`: успех → только зелёная плашка с тем,
+  что назначено (роль/группы/сервисы/пароль), и пользователь создан целиком (в т.ч. членство в организации —
+  Keycloak отвечает там `201 Created`, а не 204); дубль email → только красная. Общий помощник `FormSession`
+  (cookie-сессия OIDC + antiforgery + TempData) — и для страницы `/Users/{id}`.
 
 
 Интеграционные тесты против живого Keycloak + портала — `tests/Identity.IntegrationTests` (task-08).

@@ -309,7 +309,8 @@ public sealed class PortalAdminService
         return new PortalGroupView(id, fullName);
     }
 
-    public async Task DeleteGroupAsync(ClaimsPrincipal admin, string groupId, CancellationToken ct)
+    /// <summary>Удалить группу своей организации; возвращает имя удалённой группы (для сообщений UI).</summary>
+    public async Task<string> DeleteGroupAsync(ClaimsPrincipal admin, string groupId, CancellationToken ct)
     {
         var org = await RequireAdminOrgAsync(admin, ct);
         var group = await _kc.GetGroupAsync(groupId, ct)
@@ -318,6 +319,7 @@ public sealed class PortalAdminService
             throw new PortalForbiddenException($"группа '{group.Name}' вне организации {org.Alias}");
         await _kc.DeleteGroupAsync(groupId, ct);
         _logger.LogInformation("админ {Admin} удалил группу {Group}", admin.Identity?.Name, group.Name);
+        return group.Name!;
     }
 
     // ── суперадмин: организации и их availableServices ─────────────────────────

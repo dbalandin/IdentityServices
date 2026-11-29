@@ -6,9 +6,9 @@ namespace Portal.Tests;
 
 /// <summary>
 /// Страница пользователя <c>/Users/{id}</c> (кнопка «редактировать» в списке /Users): cookie-сессия через
-/// настоящий OIDC-вход (<see cref="PortalFactory.SignInWithAuthorizationCodeAsync"/>), GET с данными
-/// пользователя, POST «Сохранить» — профиль, роль, группы и сервисы одним запросом (тот же PortalAdminService,
-/// что и <c>PUT /api/users/{id}</c>), «Установить пароль», org-изоляция (пользователь другой организации → 403).
+/// настоящий OIDC-вход (<see cref="FormSession"/>), GET с данными пользователя, POST «Сохранить» — профиль,
+/// роль, группы и сервисы одним запросом (тот же PortalAdminService, что и <c>PUT /api/users/{id}</c>),
+/// «Установить пароль», org-изоляция (пользователь другой организации → 403).
 /// Формы отправляются как из браузера: antiforgery-cookie и поле <c>__RequestVerificationToken</c>,
 /// выданные при GET; TempData-баннеры идут через cookie, поэтому цепочка redirect → GET тоже проверяется.
 /// Фейк общий на класс: каждый тест работает со «своим» пользователем (bob — чтение, carol — сохранение,
@@ -20,8 +20,6 @@ public sealed class PortalUserEditPageTests : IClassFixture<PortalFactory>
 
     private static readonly Regex EditLinks = new(@"href=""(/Users/[^""]+)""", RegexOptions.Compiled);
     private static readonly Regex InputTag = new(@"<input\b[^>]*>", RegexOptions.Compiled);
-    private static readonly Regex CsrfToken =
-        new(@"name=""__RequestVerificationToken""[^>]*value=""([^""]+)""", RegexOptions.Compiled);
 
     private readonly PortalFactory _factory;
 
@@ -31,17 +29,10 @@ public sealed class PortalUserEditPageTests : IClassFixture<PortalFactory>
     private FakeKeycloakAdmin.FakeUser Carol => _factory.FakeAdmin.User("carol@orga.example.com");
     private FakeKeycloakAdmin.FakeUser Dave => _factory.FakeAdmin.User("dave@orgb.example.com");
 
-    private async Task<Browser> SignInOrgAdminAsync()
-    {
+    private Task<FormSession> SignInOrgAdminAsync()
         // sub в токенах = id пользователя Keycloak: совпадает с alice в фейке — страница видит IsSelf
-        var sub = _factory.FakeAdmin.User(Alice).Id;
-        var cookie = await _factory.SignInWithAuthorizationCodeAsync(
-            nonce => (_factory.Authority.IssueToken(MockOidcAuthority.IdTokenClaims(Alice, nonce, sub, ["orga-managers"]),
-                        audience: MockOidcAuthority.PortalClientId),
-                      _factory.Authority.IssueToken(TestTokens.Build(Alice, "orga", ["user", "admin"], ["orga-managers"], sub: sub))),
-            path: "/Users");
-        return new Browser(cookie, _factory.CreateClientNoRedirect());
-    }
+        => FormSession.SignInAsync(_factory, Alice, "orga", ["user", "admin"], ["orga-managers"],
+            sub: _factory.FakeAdmin.User(Alice).Id, path: "/Users");
 
     /// <summary>Ссылка на страницу пользователя из HTML списка (id в href может быть закодирован — сверяем после декодирования).</summary>
     private static string EditHref(string usersPageHtml, string userId)
@@ -128,11 +119,12 @@ public sealed class PortalUserEditPageTests : IClassFixture<PortalFactory>
         Assert.Equal(["group-orga-managers-id"], Carol.GroupIds.ToList());
         Assert.Equal("cryptoservice cadastralservice", Carol.ServicesAttr);
 
-        // баннер TempData («изменения сохранены») и новые значения — после redirect
+        // зелёная плашка и новые значения — после redirect
         var html = await browser.GetAsync(browser.Location);
         Assert.Equal(HttpStatusCode.OK, browser.Status);
         Assert.Contains("class=\"ok\"", html);
-        Assert.Contains("изменения сохранены", html);
+        Assert.DoesNotContain("class=\"err\"", html);
+        Assert.Contains("Изменения пользователя сохранены", html);
         Assert.Contains($@"name=""FirstName"" value=""Caroline""", html);
         Assert.Contains($@"name=""LastName"" value=""Carlson-2""", html);
         Assert.False(IsChecked(html, "Enabled", "true"));
@@ -200,7 +192,8 @@ public sealed class PortalUserEditPageTests : IClassFixture<PortalFactory>
 
         var html = await browser.GetAsync(browser.Location);
         Assert.Contains("class=\"ok\"", html);
-        Assert.Contains("временный пароль установлен", html);
+        Assert.DoesNotContain("class=\"err\"", html);
+        Assert.Contains("Временный пароль установлен — при первом входе", html);
     }
 
     [Fact]
@@ -216,6 +209,7 @@ public sealed class PortalUserEditPageTests : IClassFixture<PortalFactory>
         var html = await browser.GetAsync(browser.Location);
 
         Assert.Contains("class=\"err\"", html);
+        Assert.DoesNotContain("class=\"ok\"", html);
         Assert.Contains("короче 8", html);
         Assert.DoesNotContain("value=\"short\"", html);                       // пароль не возвращается в форму
     }
@@ -254,82 +248,11 @@ public sealed class PortalUserEditPageTests : IClassFixture<PortalFactory>
     public async Task Super_Admin_Session_Is_Forbidden_On_Edit_Page()
     {
         // суперадмин (пользователь вне организаций) пользователями не управляет — та же политика OrgAdmin, что у /Users
-        const string root = "root@rulink.example";
-        var cookie = await _factory.SignInWithAuthorizationCodeAsync(nonce => (
-            _factory.Authority.IssueToken(MockOidcAuthority.IdTokenClaims(root, nonce, "sub-root", []),
-                audience: MockOidcAuthority.PortalClientId),
-            _factory.Authority.IssueToken(TestTokens.Build(root, null, ["user"], [], sub: "sub-root"))));
-        var browser = new Browser(cookie, _factory.CreateClientNoRedirect());
+        var browser = await FormSession.SignInAsync(_factory, "root@rulink.example", null, ["user"], [], sub: "sub-root");
 
         var html = await browser.GetAsync($"/Users/{Bob.Id}");
 
         Assert.Equal(HttpStatusCode.Forbidden, browser.Status);
         Assert.DoesNotContain("Пользователь", html);                            // Forbid политики: страница вообще не рендерится
-    }
-
-    // ── «сквозной браузер»: cookie-сессия + antiforgery-cookie/токен + TempData-cookie ──
-
-    /// <summary>
-    /// Cookie передаются явно (<see cref="PortalFactory"/> их не хранит): Set-Cookie ответов подмешиваются
-    /// к заголовку по имени (сессия, antiforgery, TempData), удалённые игнорируются. Токен формы — от
-    /// последней GET-страницы, как их отправил бы браузер.
-    /// </summary>
-    private sealed class Browser(string cookie, HttpClient client)
-    {
-        private readonly Dictionary<string, string> _cookies = Parse(cookie);
-
-        public HttpStatusCode Status { get; private set; }
-        public string Location { get; private set; } = "";
-        public string? Csrf { get; private set; }
-
-        private string Cookie => string.Join("; ", _cookies.Values);
-
-        public async Task<string> GetAsync(string path)
-        {
-            using var resp = await client.SendAsync(
-                PortalFactory.WithCookie(new HttpRequestMessage(HttpMethod.Get, path), Cookie));
-            return await ReadAsync(resp);
-        }
-
-        /// <summary>POST формы с antiforgery-токеном от последнего GET (несколько значений одного поля — как у чекбоксов).</summary>
-        public Task<string> PostAsync(string path, string handler, params (string Name, string Value)[] fields)
-        {
-            var form = fields.Select(f => new KeyValuePair<string, string>(f.Name, f.Value)).ToList();
-            form.Add(new("__RequestVerificationToken", Csrf ?? ""));
-            return PostAsync(path, handler, form);
-        }
-
-        public Task<string> PostWithoutTokenAsync(string path, string handler, params (string Name, string Value)[] fields)
-            => PostAsync(path, handler, fields.Select(f => new KeyValuePair<string, string>(f.Name, f.Value)).ToList());
-
-        private async Task<string> PostAsync(string path, string handler, List<KeyValuePair<string, string>> form)
-        {
-            using var req = PortalFactory.WithCookie(
-                new HttpRequestMessage(HttpMethod.Post, $"{path}?handler={handler}")
-                {
-                    Content = new FormUrlEncodedContent(form),
-                }, Cookie);
-            using var resp = await client.SendAsync(req);
-            return await ReadAsync(resp);
-        }
-
-        private async Task<string> ReadAsync(HttpResponseMessage resp)
-        {
-            Status = resp.StatusCode;
-            Location = resp.Headers.Location?.ToString() ?? "";
-            foreach (var c in PortalFactory.CookieHeader(resp).Split("; ", StringSplitOptions.RemoveEmptyEntries))
-            {
-                var i = c.IndexOf('=');
-                _cookies[c[..i]] = c;
-            }
-            var html = WebUtility.HtmlDecode(await resp.Content.ReadAsStringAsync());
-            var m = CsrfToken.Match(html);
-            if (m.Success) Csrf = m.Groups[1].Value;
-            return html;
-        }
-
-        private static Dictionary<string, string> Parse(string cookieHeader)
-            => cookieHeader.Split("; ", StringSplitOptions.RemoveEmptyEntries)
-                .ToDictionary(c => c[..c.IndexOf('=')], c => c);
     }
 }

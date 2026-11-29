@@ -44,11 +44,15 @@ public sealed class KeycloakAdminClient
         return req;
     }
 
-    private async Task SendExpectAsync(HttpRequestMessage req, System.Net.HttpStatusCode expected,
-        CancellationToken ct)
+    private Task SendExpectAsync(HttpRequestMessage req, System.Net.HttpStatusCode expected, CancellationToken ct)
+        => SendExpectAsync(req, ct, expected);
+
+    /// <summary>Ответ Keycloak должен быть одним из <paramref name="expected"/>; иначе — KeycloakAdminException (→ 502 у API).</summary>
+    private async Task SendExpectAsync(HttpRequestMessage req, CancellationToken ct,
+        params System.Net.HttpStatusCode[] expected)
     {
         using var resp = await _http.SendAsync(req, ct);
-        if (resp.StatusCode != expected)
+        if (Array.IndexOf(expected, resp.StatusCode) < 0)
             throw new KeycloakAdminException(
                 $"{req.Method} {req.RequestUri!.AbsolutePath}: Keycloak ответил {resp.StatusCode}");
     }
@@ -279,12 +283,17 @@ public sealed class KeycloakAdminClient
         return resp.StatusCode == System.Net.HttpStatusCode.OK;
     }
 
-    /// <summary>Добавить пользователя в организацию (тело — JSON-строка с id пользователя, как в KC API).</summary>
+    /// <summary>
+    /// Добавить пользователя в организацию (тело — JSON-строка с id пользователя, как в KC API).
+    /// Keycloak 26 отвечает <c>201 Created</c> (Location — член организации), а не 204, как остальные
+    /// PUT/DELETE Admin REST: до 29.11 здесь ждали только 204, и успешное создание пользователя
+    /// заканчивалось ошибкой «Keycloak ответил Created» уже после того, как пользователь был создан.
+    /// </summary>
     public async Task AddOrgMemberAsync(string orgId, string userId, CancellationToken ct)
     {
         using var req = await AuthedAsync(HttpMethod.Post,
             $"{AdminBase}/organizations/{orgId}/members", userId, ct: ct);
-        await SendExpectAsync(req, System.Net.HttpStatusCode.NoContent, ct);
+        await SendExpectAsync(req, ct, System.Net.HttpStatusCode.Created, System.Net.HttpStatusCode.NoContent);
     }
 }
 
