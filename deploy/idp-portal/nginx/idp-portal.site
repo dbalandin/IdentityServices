@@ -9,6 +9,12 @@ server {
         default_type text/html;
         root /opt/services/idp-portal/;
 
+        # OIDC: cookie-сессия (rulink_idp + куски C1, C2… по 4 КБ: клеймы контракта) возвращается браузером
+        # ОДНОЙ строкой Cookie: — у портала токены не сохраняются (SaveTokens=false), но клеймы контракта
+        # (realm_access, groups, services) тоже весят; дефолт large_client_header_buffers (4 8k) при превышении
+        # отвечает «400 Request Header Or Cookie Too Large»
+        large_client_header_buffers 4 32k;
+
         location / {
                 proxy_pass http://localhost:10013;
                 include snippets/httpsite.conf;
