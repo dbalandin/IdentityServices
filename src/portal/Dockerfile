@@ -1,16 +1,4 @@
-# portal — .NET 10: портал администратора Keycloak (src/portal)
-#
-# Сборка — из корня репозитория IdentityPortal (BuildKit). Аутентификация — библиотека
-# IdentityService и общие библиотеки OTech.Shared (ProjectReference на каталоги вне репозитория),
-# поэтому кроме контекста src/portal нужны именованные контексты с их исходниками:
-#
-#   docker build --build-context identityservice=../IdentityService/IdentityService \
-#                --build-context otech=../../OTech.Shared \
-#     --provenance=false --sbom=false \
-#     -t cr.yandex/crp9et2dv05vocv8pagt/idp-portal:latest src/portal
-#
-# Порядок сборки и деплоя — deploy/idp-portal/README.md.
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0.403 AS build
 ARG BUILD_CONFIGURATION=Release
 
 # Структура каталогов повторяет относительные ProjectReference из Portal.csproj:

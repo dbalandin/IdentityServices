@@ -11,6 +11,7 @@ OIDC-логин через Keycloak realm `rulink` (idp.rulink.io) библио�
 | Образ registry | `cr.yandex/crp9et2dv05vocv8pagt/idptestappweb:latest` |
 | Локальный тег | `idptestappweb:latest` |
 | Контейнер | `idp-test-appweb` |
+| nginx-сайт | `nginx/idp-test-appweb.site`: буферы ответа upstream `32k` (большие `Set-Cookie` на `/signin-oidc`) и заголовка запроса `large_client_header_buffers 4 32k` — cookie-сессия идёт кусками `rulink_idpC1…` по 4 КБ (клеймы контракта + токены; у alice ~7.8 КБ) и возвращается браузером одной строкой `Cookie:`; с дефолтом nginx `4 8k` логин заканчивался «400 Request Header Or Cookie Too Large» (29.11) |
 
 ## Сборка образа (из корня репо)
 

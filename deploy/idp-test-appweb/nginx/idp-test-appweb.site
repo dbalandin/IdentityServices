@@ -9,6 +9,11 @@ server {
         default_type text/html;
         root /opt/services/idp-test-appweb/;
 
+        # OIDC: cookie-сессия (rulink_idp + куски C1, C2… по 4 КБ: клеймы контракта + токены) возвращается
+        # браузером ОДНОЙ строкой Cookie: (~8 КБ у alice, больше — у пользователей со многими группами/ролями);
+        # дефолт large_client_header_buffers (4 8k) отвечает «400 Request Header Or Cookie Too Large»
+        large_client_header_buffers 4 32k;
+
         location / {
                 proxy_pass http://localhost:11001;
                 include snippets/httpsite.conf;
