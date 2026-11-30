@@ -48,6 +48,7 @@ attestations. Контекст сборки — `src/portal` (`.dockerignore`: �
 | `OTECHSERVICE__PERSISTENTKEY=/opt/data-protection-keys` | ключи DataProtection (шифрование cookie сессии, antiforgery) — на mount volume `/opt/services/idp-portal`, иначе после пересоздания контейнера все сессии инвалидны |
 | uid `1654` | контейнер работает от пользователя `app` .NET-образа (`APP_UID`); рабочая папка и каталоги volume должны принадлежать ему — `CONTAINERUSER="1654"` в `12-`/`update-`-скриптах, та же конвенция, что у остальных .NET-сервисов стенда (`cadastralservice`, `captchaservice`) |
 | `resources/nlog.config` | логирование: console (`docker logs idp-portal`) + файл `/app/logs/YYYY-MM-DD.log` (mount `/opt/services/idp-portal/logs:/app/logs`) |
+| `Data/services.yml` | справочник названий сервисов для UI (`title`/`url`/`description` по имени сервиса = значению атрибута организации `availableServices` в Keycloak, task-12). Уезжает **внутри образа**: файл входит в контекст сборки, `Portal.csproj` копирует его в bin и publish (`CopyToOutputDirectory`/`CopyToPublishDirectory=Always`), `Dockerfile` делает `dotnet publish` — в `resources/` и `.env` ничего добавлять не нужно. Меняются названия — пересобирается образ; файла в образе нет — в UI останутся только имена сервисов (портал работает) |
 
 Остальное — `appsettings.json` образа. **Не** кладите в `resources/` файл `appsettings.json`, если не
 хотите заменить всю конфигурацию: `WebAppServicesExtensions.AddCustomConfiguration` при его наличии

@@ -38,6 +38,13 @@ public sealed record PortalUserView(
 /// <summary>Группа для выдачи.</summary>
 public sealed record PortalGroupView(string Id, string Name);
 
+/// <summary>
+/// Сервис из availableServices организации для UI (task-12): <see cref="Name"/> — значение атрибута
+/// (имя сервиса, им назначается пользователь), <see cref="Title"/> — надпись: title из Data/services.yml,
+/// если записи нет — само имя.
+/// </summary>
+public sealed record PortalServiceView(string Name, string Title);
+
 /// <summary>Организация для выдачи (суперадмин).</summary>
 public sealed record PortalOrgView(string Alias, string Name, IReadOnlyList<string> AvailableServices);
 
@@ -45,19 +52,23 @@ public sealed record PortalOrgView(string Alias, string Name, IReadOnlyList<stri
 /// ЕДИНСТВЕННОЕ место инвариантов портала (task-07, план §5.7):
 ///   1) админ видит и меняет только пользователей/группы СВОЕЙ организации (иначе 403);
 ///   2) роли фиксированы (user/admin/auditor) — создавать роли нельзя;
-///   3) сервисы — только из ServiceCatalog; пользователю назначаются только сервисы
-///      из availableServices его организации (иначе 400);
+///   3) сервисы пользователя — подмножество availableServices его организации (иначе 400).
+///      Набор доступных сервисов организации — мастер-данные в Keycloak (атрибут организации availableServices,
+///      значения — строки-имена сервисов, task-12); Data/services.yml даёт только названия для отображения.
+///      ServiceCatalog.Services — базовый каталог форм суперадмина (/Organizations), назначение пользователей он не ограничивает;
 ///   4) группы организации именуются с префиксом `<orgAlias>-` (соглашение task-02).
 /// Сверх этого портал ничего не умеет — создание realm-ролей и элементов scope API портала не предоставляет.
 /// </summary>
 public sealed class PortalAdminService
 {
     private readonly KeycloakAdminClient _kc;
+    private readonly ServiceDirectory _services;
     private readonly ILogger<PortalAdminService> _logger;
 
-    public PortalAdminService(KeycloakAdminClient kc, ILogger<PortalAdminService> logger)
+    public PortalAdminService(KeycloakAdminClient kc, ServiceDirectory services, ILogger<PortalAdminService> logger)
     {
         _kc = kc;
+        _services = services;
         _logger = logger;
     }
 
@@ -257,12 +268,18 @@ public sealed class PortalAdminService
             admin.Identity?.Name, userId, temporary);
     }
 
-    /// <summary>availableServices СВОЕЙ организации (для отображения в UI при создании пользователя).</summary>
-    public async Task<IReadOnlyList<string>> ListOrganizationsForAdminAsync(ClaimsPrincipal admin, CancellationToken ct)
+    /// <summary>
+    /// availableServices СВОЕЙ организации из Keycloak (значения атрибута — строки-имена сервисов, task-12) с надписями
+    /// из Data/services.yml (нет записи — само имя) — источник чекбоксов сервисов на /Users (создание) и /Users/{id}.
+    /// </summary>
+    public async Task<IReadOnlyList<PortalServiceView>> ListOrgAvailableServicesAsync(ClaimsPrincipal admin, CancellationToken ct)
     {
         var org = await RequireAdminOrgAsync(admin, ct);
-        return org.AvailableServices;
+        return org.AvailableServices.Select(s => new PortalServiceView(s, _services.DisplayNameOf(s))).ToList();
     }
+
+    /// <summary>Надпись сервиса для UI (title из Data/services.yml, иначе — имя) — например, для колонки «Сервисы» списка /Users.</summary>
+    public string ServiceTitle(string name) => _services.DisplayNameOf(name);
 
     // ── группы своей организации ───────────────────────────────────────────────
 
@@ -379,16 +396,26 @@ public sealed class PortalAdminService
             throw new PortalForbiddenException("пользователь вне вашей организации");
     }
 
-    /// <summary>Сервисы: ⊆ каталог (фиксирован) и ⊆ availableServices организации.</summary>
+    /// <summary>
+    /// Инвариант 3: сервисы пользователя ⊆ availableServices его организации (набор — из Keycloak, task-12).
+    /// Возвращаются нормализованные имена без дублей.
+    /// </summary>
     private static IReadOnlyList<string> ValidateServices(IReadOnlyList<string> requested,
         KcOrganization org, List<string> errors)
     {
-        var known = ValidateAgainstCatalog(requested, errors);
-        var outside = known.Except(org.AvailableServices).ToList();
+        var result = new List<string>();
+        foreach (var s in requested.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()))
+            if (!result.Contains(s, StringComparer.Ordinal))
+                result.Add(s);
+
+        var available = org.AvailableServices.ToHashSet(StringComparer.Ordinal);
+        var outside = result.Where(s => !available.Contains(s)).ToList();
         if (outside.Count > 0)
             errors.Add($"сервисы вне availableServices организации {org.Alias}: {string.Join(", ", outside)}");
-        return known;
+        return result;
     }
+
+    /// <summary>Суперадмин задаёт организации сервисы из базового каталога ServiceCatalog (формы /Organizations, API /api/organizations).</summary>
 
     private static IReadOnlyList<string> ValidateAgainstCatalog(IReadOnlyList<string> requested, List<string> errors)
     {

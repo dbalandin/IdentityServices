@@ -37,6 +37,12 @@ public sealed class FakeKeycloakAdmin
     /// <summary>Лог выданных client_credentials-токенов (для проверок сервис-аккаунта).</summary>
     public ConcurrentQueue<string> ServiceTokensIssued { get; } = new();
 
+    /// <summary>
+    /// Эмуляция KC/прокси, у которых список организаций ВСЕГДА без attributes (игнорирует briefRepresentation):
+    /// порталу приходится дочитывать атрибуты через GET /organizations/{id}.
+    /// </summary>
+    public bool ListOmitsAttributes { get; set; }
+
     public FakeUser User(string username) => Users.Values.First(u => u.Username == username);
 
     public FakeKeycloakAdmin()
@@ -122,7 +128,11 @@ public sealed class FakeKeycloakAdmin
 
             // organizations
             if (rest == "organizations" && method == "GET")
-                return Json(HttpStatusCode.OK, s.Orgs.Values.Select(OrgJson));
+            {
+                // как KC 26: briefRepresentation=true по умолчанию → БЕЗ attributes (ModelToRepresentation.toRepresentation(model, true))
+                var brief = Q(query, "briefRepresentation", "true") != "false" || s.ListOmitsAttributes;
+                return Json(HttpStatusCode.OK, s.Orgs.Values.Select(o => OrgJson(o, brief)));
+            }
             if (rest == "organizations" && method == "POST")
             {
                 var body = await ReadJsonAsync(req, ct);
@@ -143,6 +153,8 @@ public sealed class FakeKeycloakAdmin
                 var orgId = parts[1];
                 if (!s.Orgs.TryGetValue(orgId, out var org))
                     return new HttpResponseMessage(HttpStatusCode.NotFound);
+                if (parts.Length == 2 && method == "GET")
+                    return Json(HttpStatusCode.OK, OrgJson(org, brief: false)); // полное представление — с attributes
                 if (parts.Length == 2 && method == "PUT")
                 {
                     var body = await ReadJsonAsync(req, ct);
@@ -389,13 +401,14 @@ public sealed class FakeKeycloakAdmin
             Attributes = new Dictionary<string, string[]> { ["services"] = [u.ServicesAttr] },
         };
 
-        private static object OrgJson(FakeOrg o) => new
+        /// <summary>OrganizationRepresentation: brief (по умолчанию в списке KC 26) — без attributes; полное — с ними.</summary>
+        private static object OrgJson(FakeOrg o, bool brief = false) => new
         {
             o.Id,
             o.Alias,
             o.Name,
             Enabled = true,
-            Attributes = new Dictionary<string, string[]> { ["availableServices"] = [.. o.Services] },
+            Attributes = brief ? null : new Dictionary<string, string[]> { ["availableServices"] = [.. o.Services] },
         };
 
         private static string Q(string query, string key, string dflt)

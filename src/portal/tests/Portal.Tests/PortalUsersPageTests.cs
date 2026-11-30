@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using System.Net;
 using Xunit;
 
@@ -74,6 +75,71 @@ public sealed class PortalUsersPageTests : IClassFixture<PortalFactory>
         Assert.Equal("org-orga-id", created.OrgId);
         Assert.False(created.PasswordSet);
         Assert.False(created.PasswordTemporary);
+    }
+
+    [Fact]
+    public async Task Create_User_Form_Service_Checkboxes_Come_From_Keycloak_With_Titles()
+    {
+        // чекбоксы «Сервисы» — атрибут организации availableServices в Keycloak (task-12), списком в столбик;
+        // надпись — title из Data/services.yml (нет записи — значение атрибута); список не ограничен ServiceCatalog:
+        // someservice (вне каталога) выбирается, cadastralanalyticservice (убран из orga) отсутствует
+        var orga = _factory.FakeAdmin.Orgs["org-orga-id"];
+        _factory.FakeAdmin.Orgs["org-orga-id"] = orga with { Services = ["cryptoservice", "cadastralservice", "someservice"] };
+        try
+        {
+            var browser = await SignInOrgAdminAsync();
+            var html = await browser.GetAsync("/Users");
+
+            Assert.Equal(HttpStatusCode.OK, browser.Status);
+            Assert.Contains("availableServices организации из Keycloak:", html);
+            Assert.Contains("class=\"checks column\"", html);                                  // список — в столбик
+            // название берётся из Data/services.yml (файл ведёт владелец — ожидание из того же справочника через DI)
+            var directory = _factory.Services.GetRequiredService<ServiceDirectory>();
+            var cadastralTitle = directory.DisplayNameOf("cadastralservice");
+            Assert.NotEqual("cadastralservice", cadastralTitle);                                 // предусловие: запись есть в yaml
+            Assert.Contains($"/> {cadastralTitle} <span class=\"muted\">(cadastralservice)</span></label>", html); // title + имя
+            Assert.Contains("value=\"someservice\" /> someservice</label>", html);            // нет записи в yaml — значение атрибута
+            Assert.NotNull(FormSession.Input(html, "SelectedServices", "cryptoservice"));
+            Assert.Null(FormSession.Input(html, "SelectedServices", "cadastralanalyticservice")); // не входит в availableServices
+            Assert.Contains($"<div>{cadastralTitle} <span class=\"muted\">(cadastralservice)</span></div>", html); // таблица: сервисы bob с названиями, построчно
+
+            // подделанный чекбокс (сервис вне набора организации) — красная плашка, ничего не создано
+            await browser.PostAsync("/Users", "Create",
+            [
+                ("Email", "svc@orga.example.com"), ("Role", "user"),
+                ("SelectedServices", "cadastralanalyticservice"), ("Password", "temporary-Passw0rd"),
+            ]);
+            Assert.Equal("/Users", browser.Location);
+            html = await browser.GetAsync("/Users");
+            Assert.Contains("class=\"err\"", html);
+            Assert.Contains("вне availableServices организации orga: cadastralanalyticservice", html);
+            Assert.DoesNotContain(_factory.FakeAdmin.Users.Values, u => u.Username == "svc@orga.example.com");
+
+            // сервис из Keycloak вне каталога ServiceCatalog — назначается. Новая сессия: FormSession не переносит
+            // удаление TempData-cookie, поэтому красная плашка первого POST иначе «доживёт» до следующего GET
+            browser = await SignInOrgAdminAsync();
+            await browser.GetAsync("/Users");
+            await browser.PostAsync("/Users", "Create",
+            [
+                ("Email", "svc@orga.example.com"), ("Role", "user"),
+                ("SelectedServices", "someservice"), ("SelectedServices", "cadastralservice"),
+                ("Password", "temporary-Passw0rd"),
+            ]);
+            Assert.Equal("/Users", browser.Location);
+            html = await browser.GetAsync("/Users");
+            Assert.Contains("class=\"ok\"", html);
+            Assert.DoesNotContain("class=\"err\"", html);
+            Assert.Contains("сервисы: someservice, cadastralservice.", html);                // плашка — значения атрибута
+            var created = _factory.FakeAdmin.User("svc@orga.example.com");
+            Assert.Equal("someservice cadastralservice", created.ServicesAttr);
+            Assert.Equal("org-orga-id", created.OrgId);
+        }
+        finally
+        {
+            _factory.FakeAdmin.Orgs["org-orga-id"] = orga;
+            var created = _factory.FakeAdmin.Users.Values.FirstOrDefault(u => u.Username == "svc@orga.example.com");
+            if (created is not null) _factory.FakeAdmin.Users.TryRemove(created.Id, out _);
+        }
     }
 
     [Fact]

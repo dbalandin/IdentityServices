@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using System.Net;
 using System.Text.RegularExpressions;
 using Xunit;
@@ -136,6 +137,56 @@ public sealed class PortalUserEditPageTests : IClassFixture<PortalFactory>
     }
 
     [Fact]
+    public async Task Edit_Page_Service_Checkboxes_Come_From_Keycloak_With_Titles_And_Check_User_Services()
+    {
+        // список — атрибут организации availableServices в Keycloak (task-12), не ServiceCatalog: someservice (вне каталога)
+        // выбирается, cadastralanalyticservice (убран из orga) отсутствует; надпись — title из Data/services.yml
+        // (cadastralservice есть в файле, cryptoservice/someservice — нет → показывается значение атрибута);
+        // bob: cryptoservice cadastralservice — отмечены оба, но cadastralservice вне набора организации → disabled
+        // bob: cryptoservice (в наборе) + cadastralservice (назначен раньше, теперь вне набора → disabled, при сохранении снимется)
+        var orga = _factory.FakeAdmin.Orgs["org-orga-id"];
+        _factory.FakeAdmin.Orgs["org-orga-id"] = orga with { Services = ["cryptoservice", "someservice"] };
+        try
+        {
+            var browser = await SignInOrgAdminAsync();
+            var html = await browser.GetAsync($"/Users/{Bob.Id}");
+
+            Assert.Equal(HttpStatusCode.OK, browser.Status);
+            Assert.Contains("availableServices организации из Keycloak: cryptoservice, someservice", html);
+            Assert.Contains("availableServices организации из Keycloak:", html);
+            Assert.Contains("class=\"checks column\"", html);                                 // список — в столбик
+            // название берётся из Data/services.yml (файл ведёт владелец — ожидание из того же справочника через DI)
+            var directory = _factory.Services.GetRequiredService<ServiceDirectory>();
+            var cadastralTitle = directory.DisplayNameOf("cadastralservice");
+            Assert.NotEqual("cadastralservice", cadastralTitle);                                 // предусловие: запись есть в yaml
+            Assert.Contains($"/> {cadastralTitle} <span class=\"muted\">(cadastralservice)</span>", html); // title + имя
+            Assert.Contains("value=\"someservice\" /> someservice</label>", html);            // нет записи в yaml — значение атрибута
+            Assert.NotNull(FormSession.Input(html, "SelectedServices", "someservice"));         // из Keycloak, вне каталога
+            Assert.Null(FormSession.Input(html, "SelectedServices", "cadastralanalyticservice")); // не в availableServices и не назначен
+            Assert.True(IsChecked(html, "SelectedServices", "cryptoservice"));                  // назначенные пользователю — отмечены
+            Assert.True(IsChecked(html, "SelectedServices", "cadastralservice"));                // назначен, но вне набора: отмечен и disabled
+            Assert.Contains("disabled=\"disabled\"", FormSession.Input(html, "SelectedServices", "cadastralservice"));
+            Assert.Contains("не входит в availableServices организации", html);
+            Assert.False(IsChecked(html, "SelectedServices", "someservice"));
+
+            // сохранение: someservice + cryptoservice; отключенный cadastralservice в форму не попадает и снимается
+            await browser.PostAsync($"/Users/{Bob.Id}", "Save",
+            [
+                ("FirstName", "Bob"), ("LastName", "Backoff"), ("Enabled", "true"), ("Role", "user"),
+                ("SelectedGroups", "orga-team-a"),
+                ("SelectedServices", "someservice"), ("SelectedServices", "cryptoservice"),
+            ]);
+            Assert.Equal($"/Users/{Bob.Id}", Uri.UnescapeDataString(browser.Location));
+            Assert.Equal("someservice cryptoservice", Bob.ServicesAttr);
+        }
+        finally
+        {
+            _factory.FakeAdmin.Orgs["org-orga-id"] = orga;
+            _factory.FakeAdmin.Users[Bob.Id] = Bob with { ServicesAttr = "cryptoservice cadastralservice" };
+        }
+    }
+
+    [Fact]
     public async Task Edit_Page_Save_Without_Antiforgery_Token_Is_Rejected()
     {
         // формы портала защищены antiforgery (Razor Pages): POST без токена/cookie формы не доходит до хендлера
@@ -157,7 +208,7 @@ public sealed class PortalUserEditPageTests : IClassFixture<PortalFactory>
         var page = await browser.GetAsync($"/Users/{_factory.FakeAdmin.User(Alice).Id}");
         Assert.Contains("Это ваша учётная запись", page);                       // админ правит себя — предупреждение
 
-        // сервис вне каталога — PortalAdminService отклоняет весь запрос, валидация идёт до первой записи
+        // сервис вне availableServices организации — PortalAdminService отклоняет весь запрос, валидация идёт до первой записи
         var html = await browser.PostAsync($"/Users/{_factory.FakeAdmin.User(Alice).Id}", "Save",
         [
             ("FirstName", "Alicia"), ("LastName", "Admin"), ("Enabled", "false"), ("Role", "auditor"),
@@ -166,7 +217,7 @@ public sealed class PortalUserEditPageTests : IClassFixture<PortalFactory>
         ]);
 
         Assert.Equal(HttpStatusCode.OK, browser.Status);                      // не redirect, а форма с ошибкой
-        Assert.Contains("вне фиксированного каталога", html);
+        Assert.Contains("вне availableServices организации orga: notaservice", html); // набор сервисов — из Keycloak, не из каталога
         Assert.Contains($@"name=""FirstName"" value=""Alicia""", html);        // введённое сохранено
         var alice = _factory.FakeAdmin.User(Alice);
         Assert.Equal("Alice", alice.FirstName);                                // ничего не применено

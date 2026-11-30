@@ -18,7 +18,15 @@
                 <td>@u.Username</td>
                 <td>@u.FirstName</td>
                 <td>@u.LastName</td>
-                <td>@string.Join(", ", u.Services)</td>
+                <td>
+                    @* сервисы пользователя — построчно; надпись — title из Data/services.yml, рядом имя (значение атрибута), если отличается *@
+                    @foreach (var s in u.Services)
+                    {
+                        var title = Model.ServiceTitle(s);
+                        <div>@title@(title == s ? "" : $" <span class=\"muted\">({s})</span>")</div>
+                    }
+                    @(u.Services.Count == 0 ? "—" : "")
+                </td>
                 <td>@(u.Enabled ? "да" : "нет")</td>
                 <td><a class="btn" asp-page="/Users/Edit" asp-route-id="@u.Id">редактировать</a></td>
             </tr>
@@ -53,13 +61,19 @@
                 <label><input type="checkbox" name="SelectedGroups" value="@g.Name" /> @g.Name</label>
             }
         </div>
-        <label>Сервисы (availableServices организации: @string.Join(", ", Model.OrgServices))</label>
-        <div class="checks">
-            @foreach (var s in ServiceCatalog.Services)
+        <label>Сервисы (availableServices организации из Keycloak: @(Model.OrgServices.Count > 0 ? string.Join(", ", Model.OrgServices.Select(s => s.Title)) : "—"))</label>
+        <div class="checks column">
+            @* список — атрибут организации availableServices (Keycloak); надпись — title из Data/services.yml, нет записи — значение атрибута *@
+            @foreach (var s in Model.OrgServices)
             {
-                <label><input type="checkbox" name="SelectedServices" value="@s" /> @s</label>
+                <label><input type="checkbox" name="SelectedServices" value="@s.Name" /> @s.Title@(s.Title == s.Name ? "" : $" <span class=\"muted\">({s.Name})</span>")</label>
+            }
+            @if (Model.OrgServices.Count == 0)
+            {
+                <span class="muted">@(Model.OrgServicesLoadError ?? "у организации нет доступных сервисов (атрибут availableServices в Keycloak пуст)")</span>
             }
         </div>
+        <p class="muted">Отметьте сервисы, доступные пользователю, — подмножество availableServices организации (набор ведётся в Keycloak).</p>
         <label asp-for="Password">Временный пароль (опционально, минимум 8 символов)</label>
         <input type="password" asp-for="Password" autocomplete="new-password" />
         <p class="muted">При заданном пароле пользователю будет назначен required action <code>UPDATE_PASSWORD</code> —

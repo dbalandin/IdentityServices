@@ -209,18 +209,46 @@ public sealed class KeycloakAdminClient
 
     // ── организации (Keycloak Organizations, KC 26+) ────────────────────────────
 
+    /// <summary>
+    /// Список организаций — всегда ПОЛНЫЕ представления (с attributes): <c>briefRepresentation=false</c>,
+    /// а если список всё равно пришёл без атрибутов (KC/прокси без этого параметра) — дочитываем каждое по id
+    /// (<c>GET /organizations/{id}</c> всегда включает attributes). По умолчанию KC 26 отвечает кратким
+    /// представлением (<c>ModelToRepresentation.toRepresentation(model, true)</c>) — до 30.11 портал читал
+    /// availableServices именно из него и получал пустой набор.
+    /// </summary>
     public async Task<IReadOnlyList<KcOrganization>> ListOrganizationsAsync(CancellationToken ct, int max = 300)
     {
-        using var req = await AuthedAsync(HttpMethod.Get, $"{AdminBase}/organizations?max={max}", ct: ct);
+        using var req = await AuthedAsync(HttpMethod.Get,
+            $"{AdminBase}/organizations?max={max}&briefRepresentation=false", ct: ct);
         using var resp = await _http.SendAsync(req, ct);
-        return await resp.Content.ReadFromJsonAsync<List<KcOrganization>>(Json, ct) ?? [];
+        var orgs = await resp.Content.ReadFromJsonAsync<List<KcOrganization>>(Json, ct) ?? [];
+        for (var i = 0; i < orgs.Count; i++)
+        {
+            if (orgs[i].Attributes is null && orgs[i].Id is { } id)
+                orgs[i] = await GetOrganizationAsync(id, ct);
+        }
+        return orgs;
     }
 
+    /// <summary>Организация по alias (полное представление — с availableServices).</summary>
     public async Task<KcOrganization?> GetOrganizationByAliasAsync(string alias, CancellationToken ct)
     {
         var orgs = await ListOrganizationsAsync(ct);
         return orgs.FirstOrDefault(o =>
             string.Equals(o.Alias, alias, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Полное представление организации (с attributes).</summary>
+    public async Task<KcOrganization> GetOrganizationAsync(string orgId, CancellationToken ct)
+    {
+        using var req = await AuthedAsync(HttpMethod.Get, $"{AdminBase}/organizations/{orgId}", ct: ct);
+        using var resp = await _http.SendAsync(req, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+            throw new KeycloakAdminException($"организация {orgId} не найдена в realm");
+        if (!resp.IsSuccessStatusCode)
+            throw new KeycloakAdminException($"GET /organizations/{orgId}: Keycloak ответил {resp.StatusCode}");
+        return await resp.Content.ReadFromJsonAsync<KcOrganization>(Json, ct)
+            ?? throw new KeycloakAdminException($"пустой ответ организации {orgId}");
     }
 
     public async Task<string> CreateOrganizationAsync(string alias, string name,
