@@ -1,6 +1,9 @@
+using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
 using IdentityService;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using NLog;
 using Portal;
 using Portal.Configuration;
@@ -43,18 +46,78 @@ builder.Services.AddRulinkIdentityService(identity);
 
 // Настройки вне аутентификации (Admin REST): секция Portal — Realm, KeycloakBaseUrl
 var portal = builder.Configuration.GetSection("Portal").Get<PortalOptions>() ?? new PortalOptions();
+// секрет сервис-клиента Admin REST (если задан Portal:AdminClientId) — только из окружения:
+// IDENTITY__ADMINCLIENTSECRET-аналог PORTAL__ADMINCLIENTSECRET, фолбэк PORTAL_ADMIN_CLIENT_SECRET
+portal.AdminClientSecret ??= Environment.GetEnvironmentVariable("PORTAL_ADMIN_CLIENT_SECRET")?.Trim();
+if (!string.IsNullOrWhiteSpace(portal.AdminClientId) && string.IsNullOrWhiteSpace(portal.AdminClientSecret))
+    throw new InvalidOperationException(
+        "Portal:AdminClientId задан, но секрет не задан: укажите PORTAL__ADMINCLIENTSECRET (или PORTAL_ADMIN_CLIENT_SECRET) в окружении");
 builder.Services.AddSingleton(portal);
 
 // ── авторизация: политики портала ─────────────────────────────────────────────
 // OrgAdmin  — роль admin + клейм organization: управляет СВОЕЙ организацией;
-// SuperAdmin — аутентифицированный пользователь ВНЕ организаций (root, task-02).
+// SuperAdmin — роль superadmin (fail-closed, аудит 01.12.2026 H2): создаёт realm-bootstrap/консоль Keycloak,
+//             порталом не назначается; токены сервис-аккаунтов (client_credentials) суперадминами не считаются.
+//             Прежнее правило «аутентифицированный вне организаций» пропускало любого пользователя без клейма
+//             organization (в т.ч. service-account-*) — теперь отсутствие клейма прав не даёт.
 
 builder.Services.AddAuthorization(o =>
 {
-    o.AddPolicy("OrgAdmin", p => p.RequireAuthenticatedUser().RequireAssertion(ctx =>
-        ctx.User.IsInRole("admin") && ctx.User.HasClaim(c => c.Type == KeycloakClaims.OrganizationClaim)));
-    o.AddPolicy("SuperAdmin", p => p.RequireAuthenticatedUser().RequireAssertion(ctx =>
-        !ctx.User.HasClaim(c => c.Type == KeycloakClaims.OrganizationClaim)));
+    o.AddPolicy("OrgAdmin", p => p.RequireAuthenticatedUser()
+        .RequireAssertion(ctx => PortalAdminService.IsOrgAdmin(ctx.User)));
+    o.AddPolicy("SuperAdmin", p => p.RequireAuthenticatedUser()
+        .RequireAssertion(ctx => PortalAdminService.IsSuperAdmin(ctx.User)));
+    o.AddPolicy("OrgAdminOrSuperAdmin", p => p.RequireAuthenticatedUser().RequireAssertion(ctx =>
+        PortalAdminService.IsSuperAdmin(ctx.User) || PortalAdminService.IsOrgAdmin(ctx.User)));
+});
+
+// ── cookie-сессия (аудит 01.12.2026 M4): только HTTPS, Lax; раз в Portal:SessionCheckInterval сверяем пользователя
+// с Keycloak (SessionValidator: enabled, членство в организации, роли) — иначе сессия завершается
+builder.Services.AddScoped<SessionValidator>();
+builder.Services.PostConfigure<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme, o =>
+{
+    o.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+    o.Cookie.SameSite = SameSiteMode.Lax;
+    var interval = portal.SessionCheckInterval;
+    o.Events.OnValidatePrincipal = async ctx =>
+    {
+        if (interval == Timeout.InfiniteTimeSpan) return;
+        var stored = ctx.Properties.GetString(SessionValidator.LastCheckedKey);
+        var last = stored is not null
+            && DateTimeOffset.TryParse(stored, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at)
+            ? at
+            : (DateTimeOffset?)null;
+        if (last is not null && DateTimeOffset.UtcNow - last < interval) return;
+
+        var validator = ctx.HttpContext.RequestServices.GetRequiredService<SessionValidator>();
+        if (!await validator.IsActiveAsync(ctx.Principal!, ctx.HttpContext.RequestAborted))
+        {
+            ctx.RejectPrincipal();
+            return;
+        }
+        ctx.Properties.SetString(SessionValidator.LastCheckedKey, DateTimeOffset.UtcNow.ToString("O"));
+        ctx.ShouldRenew = true; // перезаписать cookie с новой меткой времени
+    };
+});
+
+// ── OIDC: ошибки удалённого входа (подделанный/устаревший callback /signin-oidc) — 400 с пояснением вместо 500
+// и ERROR в логе (аудит 01.12.2026 L8); внутренние детали ошибки — только в лог
+builder.Services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o =>
+{
+    o.Events.OnRemoteFailure = ctx =>
+    {
+        var logger = ctx.HttpContext.RequestServices.GetRequiredService<ILogger<Program>>();
+        logger.LogWarning("OIDC remote failure: {Message}", ctx.Failure?.Message);
+        ctx.HandleResponse();
+        ctx.Response.StatusCode = StatusCodes.Status400BadRequest;
+        ctx.Response.ContentType = "text/html; charset=utf-8";
+        return ctx.Response.WriteAsync(
+            "<!DOCTYPE html><html lang=\"ru\"><head><meta charset=\"utf-8\"><title>Вход не завершён — RuLink Admin Portal</title>" +
+            "<style>body{font-family:system-ui,sans-serif;max-width:640px;margin:3rem auto;padding:0 1rem;color:#111}" +
+            "a{color:#2563eb}</style></head><body><h1>Вход не завершён</h1>" +
+            "<p>Ответ поставщика удостоверения некорректен или устарел (например, страница входа открыта повторно).</p>" +
+            "<p><a href=\"/\">Начать заново</a></p></body></html>");
+    };
 });
 
 // Admin REST: один именованный HttpClient (BaseAddress из Portal:KeycloakBaseUrl);
@@ -102,6 +165,9 @@ app.Use(async (ctx, next) =>
 
 
 
+// статические файлы (wwwroot: css/js портала — аудит 01.12.2026 M7: без инлайн-скриптов и стилей, чтобы работала CSP)
+app.UseStaticFiles();
+
 if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/Error");
 
@@ -110,8 +176,9 @@ app.UseAuthorization();
 
 app.MapRazorPages();
 
-// GET/POST /Account/Logout (Identity:LogoutPath): удаление cookie + завершение сессии в Keycloak
-// (end_session_endpoint), возврат на «/» — входит в redirect URIs клиента portal.
+// POST /Account/Logout (Identity:LogoutPath): удаление cookie + завершение сессии в Keycloak
+// (end_session_endpoint), возврат на «/» — входит в redirect URIs клиента portal. Только POST с antiforgery-токеном
+// (аудит 01.12.2026 L2): выйти по ссылке/картинке с чужого сайта нельзя.
 app.MapRulinkAccount();
 
 // ── API ──────────────────────────────────────────────────────────────────────
@@ -124,24 +191,26 @@ app.MapGet("/api/me", async (ClaimsPrincipal user, PortalAdminService svc, Cance
     roles = user.FindAll(ClaimTypes.Role).Select(c => c.Value).ToList(),
     groups = user.Groups(),
     isSuperAdmin = PortalAdminService.IsSuperAdmin(user),
-    // роли — константы портала; сервисы — из Keycloak (объединение availableServices организаций)
+    // роли — константы портала; сервисы — из Keycloak, только те, что пользователь и так видит в UI (аудит L10):
+    // суперадмин — реестр всех известных имён, админ организации — availableServices своей организации, остальным — пусто
     catalog = new
     {
         roles = ServiceCatalog.Roles,
-        services = (await svc.ListKnownServicesAsync(ct)).Select(s => s.Name).ToList(),
+        services = await CatalogServicesAsync(user, svc, ct),
     },
 }))
-.WithSummary("Кто я: клеймы, фиксированные роли, реестр сервисов из Keycloak")
+.WithSummary("Кто я: клеймы, фиксированные роли, сервисы из Keycloak (реестр — суперадмину, свои — админу организации)")
 .RequireAuthorization();
 
-app.MapGet("/api/catalog", async (PortalAdminService svc, CancellationToken ct) => Results.Ok(new
+app.MapGet("/api/catalog", async (ClaimsPrincipal user, PortalAdminService svc, CancellationToken ct) => Results.Ok(new
 {
     roles = ServiceCatalog.Roles,
-    services = (await svc.ListKnownServicesAsync(ct)).Select(s => s.Name).ToList(),
+    services = await CatalogServicesAsync(user, svc, ct),
 }))
 .WithSummary("Роли — фиксированные константы портала (создавать нельзя); сервисы — из Keycloak: " +
-              "объединение availableServices всех организаций (новое имя вводит суперадмин в /Organizations)")
-.RequireAuthorization();
+              "объединение availableServices всех организаций (новое имя вводит суперадмин в /Organizations). " +
+              "Админ организации / суперадмин")
+.RequireAuthorization("OrgAdminOrSuperAdmin");
 
 app.MapGet("/api/services", async (ClaimsPrincipal user, PortalAdminService svc, CancellationToken ct) =>
     Results.Ok(await svc.ListOrgAvailableServicesAsync(user, ct)))
@@ -241,6 +310,15 @@ app.MapPut("/api/organizations/{alias}", async (ClaimsPrincipal user, PortalAdmi
 app.Run();
 
 // ── записи запросов API (body-модели) ────────────────────────────────────────
+
+/// <summary>Сервисы для каталога в выдаче API (аудит 01.12.2026 L10): суперадмин — реестр Keycloak, админ организации —
+/// availableServices своей организации, остальные аутентифицированные — пустой список.</summary>
+static async Task<List<string>> CatalogServicesAsync(ClaimsPrincipal user, PortalAdminService svc, CancellationToken ct)
+    => PortalAdminService.IsSuperAdmin(user)
+        ? (await svc.ListKnownServicesAsync(ct)).Select(s => s.Name).ToList()
+        : PortalAdminService.IsOrgAdmin(user)
+            ? (await svc.ListOrgAvailableServicesAsync(user, ct)).Select(s => s.Name).ToList()
+            : [];
 
 /// <summary>Смена/сброс пароля.</summary>
 public sealed record PasswordRequest(string Password, bool Temporary);

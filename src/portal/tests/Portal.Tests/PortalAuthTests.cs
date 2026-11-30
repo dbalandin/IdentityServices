@@ -15,7 +15,7 @@ namespace Portal.Tests;
 public sealed class PortalAuthTests : IClassFixture<PortalFactory>
 {
     private const string Alice = "alice@orga.example.com"; // админ организации orga
-    private const string Root = "root@rulink.example";     // суперадмин — вне организаций
+    private const string Root = "root@rulink.example";     // суперадмин — вне организаций, роль superadmin (аудит 01.12.2026 H2)
     private const string SessionCookieName = "rulink_idp"; // CookieName библиотеки (appsettings его не переопределяет)
 
     private readonly PortalFactory _factory;
@@ -25,19 +25,25 @@ public sealed class PortalAuthTests : IClassFixture<PortalFactory>
     /// <summary>
     /// Пара токенов ответа token endpoint для пользователя: ID-токен — как у Keycloak без id.token.claim
     /// у мапперов realm (профиль + groups), access-токен — весь контракт (roles, organization, services).
+    /// <paramref name="sub"/> — id пользователя в фейке Admin REST: сессия проверяется по Keycloak на каждом запросе.
     /// </summary>
     private (string IdToken, string AccessToken) Tokens(string nonce, string email, string? organization,
-        string[] roles, string[] groups)
+        string[] roles, string[] groups, string? sub = null)
     {
-        var sub = Guid.NewGuid().ToString();
+        sub ??= _factory.FakeAdmin.Users.Values.FirstOrDefault(u => u.Username == email)?.Id ?? Guid.NewGuid().ToString();
         return (_factory.Authority.IssueToken(MockOidcAuthority.IdTokenClaims(email, nonce, sub, groups),
                     audience: MockOidcAuthority.PortalClientId),
-                _factory.Authority.IssueToken(TestTokens.Build(email, organization, roles, groups, sub: sub)));
+                _factory.Authority.IssueToken(TestTokens.Build(email, organization, roles, groups, sub: sub),
+                    audience: MockOidcAuthority.PortalClientId));
     }
 
     private async Task<string> SignInOrgAdminAsync()
         => await _factory.SignInWithAuthorizationCodeAsync(
             nonce => Tokens(nonce, Alice, "orga", ["user", "admin"], ["orga-managers"]), path: "/Users");
+
+    private async Task<string> SignInSuperAdminAsync(string path = "/Organizations")
+        => await _factory.SignInWithAuthorizationCodeAsync(
+            nonce => Tokens(nonce, Root, null, ["user", "superadmin"], []), path: path);
 
     private static async Task<string> HtmlAsync(HttpResponseMessage resp)
         => WebUtility.HtmlDecode(await resp.Content.ReadAsStringAsync());
@@ -66,7 +72,8 @@ public sealed class PortalAuthTests : IClassFixture<PortalFactory>
     [Fact]
     public async Task Super_Admin_Session_Is_Forbidden_On_Users_Page_And_Allowed_On_Organizations()
     {
-        var cookie = await _factory.SignInWithAuthorizationCodeAsync(nonce => Tokens(nonce, Root, null, ["user"], []));
+        // суперадмин — ЯВНАЯ роль superadmin (аудит 01.12.2026 H2, fail-closed), а не «пользователь вне организаций»
+        var cookie = await SignInSuperAdminAsync();
 
         using var client = _factory.CreateClientNoRedirect();
         using var users = await client.SendAsync(
@@ -77,8 +84,40 @@ public sealed class PortalAuthTests : IClassFixture<PortalFactory>
         // аутентифицирован cookie-сессией, но без роли admin и клейма organization → OrgAdmin не пройдена:
         // Forbid диспетчера для UI — 403 без редиректа
         Assert.Equal(HttpStatusCode.Forbidden, users.StatusCode);
-        // SuperAdmin — пользователь вне организаций
+        // SuperAdmin — роль superadmin
         Assert.Equal(HttpStatusCode.OK, orgs.StatusCode);
+    }
+
+    [Fact]
+    public async Task User_Without_Organization_Is_Not_SuperAdmin_Unless_Has_The_Role()
+    {
+        // прежнее правило «аутентифицирован вне организаций» пропускало любого пользователя без клейма organization
+        // (созданного в Keycloak мимо портала, исключённого из организации, токен client_credentials) — теперь 403
+        var cookie = await _factory.SignInWithAuthorizationCodeAsync(
+            nonce => Tokens(nonce, "orphan@rulink.example", null, ["user"], []), path: "/Organizations");
+
+        using var client = _factory.CreateClientNoRedirect();
+        using var orgs = await client.SendAsync(
+            PortalFactory.WithCookie(new HttpRequestMessage(HttpMethod.Get, "/Organizations"), cookie));
+        using var me = await client.SendAsync(
+            PortalFactory.WithCookie(new HttpRequestMessage(HttpMethod.Get, "/Index"), cookie));
+
+        Assert.Equal(HttpStatusCode.Forbidden, orgs.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, me.StatusCode); // обычный пользователь — обзорная страница доступна
+        Assert.DoesNotContain("href=\"/Organizations\"", await me.Content.ReadAsStringAsync()); // и ссылки на организации нет
+    }
+
+    [Fact]
+    public async Task Forged_Oidc_Callback_Is_400_Not_500()
+    {
+        // аудит 01.12.2026 L8: /signin-oidc с мусорными code/state — 400 с пояснением, а не 500 + ERROR в логе
+        using var client = _factory.CreateClientNoRedirect();
+        using var resp = await client.GetAsync("/signin-oidc?code=forged&state=forged");
+
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        var html = await resp.Content.ReadAsStringAsync();
+        Assert.Contains("Вход не завершён", html);
+        Assert.DoesNotContain("Exception", html);
     }
 
     [Fact]
@@ -99,14 +138,15 @@ public sealed class PortalAuthTests : IClassFixture<PortalFactory>
     [Fact]
     public async Task Logout_After_Login_Ends_Idp_Session_And_Clears_Cookie()
     {
-        var cookie = await SignInOrgAdminAsync();
+        // выход — только POST с antiforgery-токеном формы из _Layout (аудит 01.12.2026 L2)
+        var browser = await FormSession.SignInAsync(_factory, Alice, "orga", ["user", "admin"], ["orga-managers"],
+            sub: _factory.FakeAdmin.User(Alice).Id, path: "/Users");
+        await browser.GetAsync("/Users"); // форма выхода в шапке → токен
 
-        using var client = _factory.CreateClientNoRedirect();
-        using var resp = await client.SendAsync(
-            PortalFactory.WithCookie(new HttpRequestMessage(HttpMethod.Post, "/Account/Logout"), cookie));
-        var location = resp.Headers.Location?.ToString() ?? string.Empty;
+        await browser.PostLogoutAsync();
+        var location = browser.Location;
 
-        Assert.Equal(HttpStatusCode.Redirect, resp.StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, browser.Status);
         // сессия завершается на стороне Keycloak: редирект на end_session_endpoint сохраняется
         // (прежняя страница /Logout перезаписывала его локальным Redirect("/"))
         Assert.StartsWith(PortalFactory.IdpLogoutEndpoint, location);
@@ -115,21 +155,29 @@ public sealed class PortalAuthTests : IClassFixture<PortalFactory>
         Assert.Contains("client_id=portal", location);
         Assert.Contains("post_logout_redirect_uri=http%3A%2F%2Flocalhost%2Fsignout-callback-oidc", location); // колбэк обработчика → возврат на «/»
 
-        var setCookie = Assert.Single(resp.Headers.GetValues("Set-Cookie"));
-        Assert.StartsWith(SessionCookieName + "=", setCookie); // cookie сессии удаляется
-        Assert.Contains("expires=", setCookie);
+        Assert.StartsWith(SessionCookieName + "=", browser.DeletedSessionCookie); // cookie сессии удаляется
+        Assert.Contains("expires=", browser.DeletedSessionCookie);
     }
 
-    [Theory]
-    [InlineData("GET")]
-    [InlineData("POST")]
-    public async Task Logout_Without_Session_Also_Redirects_To_Idp(string method)
+    [Fact]
+    public async Task Logout_Is_Post_Only_And_Requires_Antiforgery_Token()
     {
-        using var resp = await _factory.CreateClientNoRedirect()
-            .SendAsync(new HttpRequestMessage(new HttpMethod(method), "/Account/Logout"));
+        // аудит 01.12.2026 L2: GET-выход позволял завершить чужую сессию картинкой/ссылкой с любого сайта
+        using var client = _factory.CreateClientNoRedirect();
 
-        Assert.Equal(HttpStatusCode.Redirect, resp.StatusCode);
-        Assert.StartsWith(PortalFactory.IdpLogoutEndpoint, resp.Headers.Location!.ToString());
+        using var get = await client.GetAsync("/Account/Logout");
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, get.StatusCode);
+
+        var browser = await FormSession.SignInAsync(_factory, Alice, "orga", ["user", "admin"], ["orga-managers"],
+            sub: _factory.FakeAdmin.User(Alice).Id, path: "/Users");
+        await browser.GetAsync("/Users");
+        await browser.PostLogoutAsync(withToken: false);
+        Assert.Equal(HttpStatusCode.BadRequest, browser.Status);
+
+        // сессия при этом жива
+        var html = await browser.GetAsync("/Users");
+        Assert.Equal(HttpStatusCode.OK, browser.Status);
+        Assert.Contains(Alice, html);
     }
 
     [Fact]
@@ -169,6 +217,29 @@ public sealed class PortalAuthTests : IClassFixture<PortalFactory>
 
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
         Assert.Contains(Alice, html);
+    }
+
+    [Fact]
+    public async Task Layout_Has_No_Inline_Scripts_And_Styles_And_Links_Static_Assets()
+    {
+        // аудит 01.12.2026 M7: стили и скрипты — статические файлы (CSP default-src 'self' в nginx)
+        var browser = await FormSession.SignInAsync(_factory, Alice, "orga", ["user", "admin"], ["orga-managers"],
+            sub: _factory.FakeAdmin.User(Alice).Id, path: "/Users");
+        var html = await browser.GetAsync("/Users");
+
+        Assert.Equal(HttpStatusCode.OK, browser.Status);
+        Assert.DoesNotContain("<script>", html);
+        Assert.DoesNotContain("<style>", html);
+        Assert.DoesNotContain("style=\"", html);
+        Assert.DoesNotContain(" onsubmit=\"", html);
+        Assert.Contains("href=\"/css/portal.css?v=", html);
+        Assert.Contains("src=\"/js/portal.js?v=", html);
+
+        using var css = await _factory.CreateClient().GetAsync("/css/portal.css");
+        using var js = await _factory.CreateClient().GetAsync("/js/portal.js");
+        Assert.Equal(HttpStatusCode.OK, css.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, js.StatusCode);
+        Assert.Contains("form[data-confirm]", await js.Content.ReadAsStringAsync());
     }
 
     // ── конфигурация ────────────────────────────────────────────────────────────

@@ -120,9 +120,11 @@ public sealed class PagesTests(DemopageFactory factory) : IClassFixture<Demopage
     public async Task Logout_Ends_Idp_Session_And_Clears_Cookie()
     {
         var cookie = await factory.SignInCookieAsync("alice");
+        // выход — только POST с antiforgery-токеном формы из _Layout (аудит 01.12.2026, L2): токен берём со страницы с сессией
+        var antiforgery = await factory.GetAntiforgeryFromPageAsync(cookie);
 
         using var client = factory.CreateClientNoRedirect();
-        using var resp = await client.SendAsync(DemopageFactory.WithCookie(new HttpRequestMessage(HttpMethod.Get, "/Account/Logout"), cookie));
+        using var resp = await client.SendAsync(DemopageFactory.LogoutPost(cookie, antiforgery));
 
         Assert.Equal(HttpStatusCode.Redirect, resp.StatusCode);
         var location = resp.Headers.Location!.ToString();
@@ -136,15 +138,22 @@ public sealed class PagesTests(DemopageFactory factory) : IClassFixture<Demopage
         Assert.Contains("expires=", setCookie);        // удаляется
     }
 
-    [Theory]
-    [InlineData("GET")]
-    [InlineData("POST")]
-    public async Task Logout_Accepts_Get_And_Post(string method)
+    [Fact]
+    public async Task Logout_Is_Post_Only_And_Requires_Antiforgery_Token()
     {
-        using var resp = await factory.CreateClientNoRedirect().SendAsync(new HttpRequestMessage(new HttpMethod(method), "/Account/Logout"));
+        // GET-выход позволял завершить чужую сессию картинкой/ссылкой с любого сайта (аудит безопасности 01.12.2026, L2)
+        using var client = factory.CreateClientNoRedirect();
+        using var get = await client.GetAsync("/Account/Logout");
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, get.StatusCode);
 
-        Assert.Equal(HttpStatusCode.Redirect, resp.StatusCode);
-        Assert.StartsWith(IdpLogoutEndpoint, resp.Headers.Location!.ToString());
+        var cookie = await factory.SignInCookieAsync("alice");
+        using var noToken = await client.SendAsync(DemopageFactory.LogoutPost(cookie)); // POST без токена — 400
+        Assert.Equal(HttpStatusCode.BadRequest, noToken.StatusCode);
+
+        // сессия при этом жива — выход не выполнен
+        using var stillSignedIn = await client.SendAsync(DemopageFactory.WithCookie(new HttpRequestMessage(HttpMethod.Get, "/Private"), cookie));
+        Assert.Equal(HttpStatusCode.OK, stillSignedIn.StatusCode);
+        // POST с токеном (получен со страницы с сессией) — выход: проверяется в Logout_Ends_Idp_Session_And_Clears_Cookie
     }
 
     [Fact]
@@ -159,6 +168,7 @@ public sealed class PagesTests(DemopageFactory factory) : IClassFixture<Demopage
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         Assert.Contains("alice@orga.example.com", html);                               // имя пользователя в шапке
         Assert.Contains("action=\"/Account/Logout\"", html);                           // выход — POST-формой на эндпоинт библиотеки
+        Assert.Contains("name=\"__RequestVerificationToken\"", html);                  // …с antiforgery-токеном (только POST)
     }
 
     [Fact]

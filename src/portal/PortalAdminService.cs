@@ -87,9 +87,30 @@ public sealed class PortalAdminService
 
     public static string? OrgAliasOf(ClaimsPrincipal user) => user.Organization();
 
-    /// <summary>Суперадмин — аутентифицированный пользователь вне организаций (root, task-02).</summary>
+    /// <summary>Суперадмин — явная realm-роль <see cref="ServiceCatalog.SuperAdminRole"/> (аудит 01.12.2026, H2, fail-closed):
+    /// пользователь вне организаций без этой роли суперадмином НЕ является, токены сервис-аккаунтов (<c>client_credentials</c>)
+    /// — тоже. Роль создаёт realm-bootstrap.sh (root) / консоль Keycloak; порталом не назначается.</summary>
     public static bool IsSuperAdmin(ClaimsPrincipal user)
-        => user.Identity?.IsAuthenticated == true && OrgAliasOf(user) is null;
+        => user.Identity?.IsAuthenticated == true
+           && !IsServiceAccount(user)
+           && HasRealmRole(user, ServiceCatalog.SuperAdminRole);
+
+    /// <summary>Админ организации: роль admin + клейм organization (та же проверка, что у политики OrgAdmin).</summary>
+    public static bool IsOrgAdmin(ClaimsPrincipal user)
+        => user.Identity?.IsAuthenticated == true
+           && HasRealmRole(user, "admin")
+           && user.HasClaim(c => c.Type == KeycloakClaims.OrganizationClaim);
+
+    /// <summary>
+    /// Токен сервис-аккаунта Keycloak (client_credentials): <c>preferred_username = service-account-&lt;client&gt;</c>.
+    /// Права портала таким принципалам не выдаются — их права ограничены ролями сервис-аккаунта в Admin REST.
+    /// </summary>
+    public static bool IsServiceAccount(ClaimsPrincipal user)
+        => user.FindFirst("preferred_username")?.Value.StartsWith("service-account-", StringComparison.Ordinal) == true;
+
+    /// <summary>Роль в <c>realm_access.roles</c> (или в ClaimTypes.Role после RealmRolesTransformer) — работает и в cookie-сессии до трансформации.</summary>
+    public static bool HasRealmRole(ClaimsPrincipal user, string role)
+        => user.IsInRole(role) || KeycloakClaims.RealmRoles(user).Contains(role, StringComparer.Ordinal);
 
     public static string GroupPrefix(string orgAlias) => $"{orgAlias}-";
 
@@ -182,6 +203,8 @@ public sealed class PortalAdminService
         if (existing is not null)
             throw new PortalValidationException($"пользователь {email} уже существует");
 
+        var adminId = AdminIdOf(admin);
+
         // — создание пользователя —
         var user = new KcUser
         {
@@ -197,30 +220,50 @@ public sealed class PortalAdminService
             user.Attributes![KcUser.PasswordChangeDisabledAttribute] = ["true"];
         var userId = await _kc.CreateUserAsync(user, ct);
 
-        // роли: у каждого есть user; admin/auditor — дополнительные (контракт §4)
-        var roleNames = new List<string> { "user" };
-        if (role != "user") roleNames.Add(role);
-        var roleReps = new List<KcRole>();
-        foreach (var rn in roleNames)
-            roleReps.Add(await _kc.GetRealmRoleAsync(rn, ct));
-        await _kc.AddRealmRolesAsync(userId, roleReps, ct);
+        // Членство в организации — первым делом после создания (аудит 01.12.2026, H2): пользователь без организации
+        // не должен оставаться в realm, если дальнейшие шаги упали. Любой сбой после CreateUserAsync — компенсируем
+        // удалением пользователя, иначе «полусозданная» учётная запись остаётся в Keycloak (и не видна админу в /Users).
+        try
+        {
+            await _kc.AddOrgMemberAsync(org.Id!, userId, ct);
 
-        foreach (var g in groups)
-            await _kc.AddUserToGroupAsync(userId, g.Id!, ct);
+            // роли: у каждого есть user; admin/auditor — дополнительные (контракт §4)
+            var roleNames = new List<string> { "user" };
+            if (role != "user") roleNames.Add(role);
+            var roleReps = new List<KcRole>();
+            foreach (var rn in roleNames)
+                roleReps.Add(await _kc.GetRealmRoleAsync(rn, ct));
+            await _kc.AddRealmRolesAsync(userId, roleReps, ct);
 
-        await _kc.AddOrgMemberAsync(org.Id!, userId, ct);
+            foreach (var g in groups)
+                await _kc.AddUserToGroupAsync(userId, g.Id!, ct);
 
-        // личная группа (инвариант 5): создаётся, если её ещё нет (пользователя пересоздали), пользователь — её член
-        var personalGroupId = await EnsurePersonalGroupAsync(personalGroupName, ct);
-        await _kc.AddUserToGroupAsync(userId, personalGroupId, ct);
+            // личная группа (инвариант 5): создаётся, если её ещё нет (пользователя пересоздали), пользователь — её член
+            var personalGroupId = await EnsurePersonalGroupAsync(personalGroupName, ct);
+            await _kc.AddUserToGroupAsync(userId, personalGroupId, ct);
 
-        if (req.Password is { Length: > 0 } password)
-            await _kc.SetPasswordAsync(userId, password, req.TemporaryPassword, ct);
-        else
-            _logger.LogInformation("пользователь {Email} создан без пароля — задайте пароль или сброс", email);
+            if (req.Password is { Length: > 0 } password)
+                await _kc.SetPasswordAsync(userId, password, req.TemporaryPassword, ct);
+            else
+                _logger.LogInformation("пользователь {UserId} создан без пароля — задайте пароль или сброс", userId);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "создание пользователя {UserId} не завершено ({Error}) — пользователь удаляется", userId, ex.Message);
+            try
+            {
+                await _kc.DeleteUserAsync(userId, ct);
+            }
+            catch (Exception deleteEx) when (deleteEx is not OperationCanceledException)
+            {
+                // удалить не удалось (Keycloak недоступен) — учётная запись без пароля остаётся в realm; в логе — id для разбора
+                _logger.LogError(deleteEx, "не удалось удалить полусозданного пользователя {UserId} — требуется ручная проверка в Keycloak", userId);
+            }
+            throw;
+        }
 
-        _logger.LogInformation("админ {Admin} создал пользователя {Email} в организации {Org} (личная группа {Group})",
-            admin.Identity?.Name, email, org.Alias, personalGroupName);
+        _logger.LogInformation("админ {AdminId} создал пользователя {UserId} в организации {Org} (личная группа {Group})",
+            adminId, userId, org.Alias, personalGroupName);
         return userId;
     }
 
@@ -286,7 +329,7 @@ public sealed class PortalAdminService
                 await _kc.AddUserToGroupAsync(userId, g.Id!, ct);
         }
 
-        _logger.LogInformation("админ {Admin} обновил пользователя {UserId}", admin.Identity?.Name, userId);
+        _logger.LogInformation("админ {AdminId} обновил пользователя {UserId}", AdminIdOf(admin), userId);
     }
 
     public async Task DeleteUserAsync(ClaimsPrincipal admin, string userId, CancellationToken ct)
@@ -294,7 +337,7 @@ public sealed class PortalAdminService
         var org = await RequireAdminOrgAsync(admin, ct);
         await EnsureOwnOrgMemberAsync(org.Id!, userId, ct);
         await _kc.DeleteUserAsync(userId, ct);
-        _logger.LogInformation("админ {Admin} удалил пользователя {UserId}", admin.Identity?.Name, userId);
+        _logger.LogInformation("админ {AdminId} удалил пользователя {UserId}", AdminIdOf(admin), userId);
     }
 
     /// <summary>Смена/сброс пароля: temporary=true → одноразовый пароль + required action UPDATE_PASSWORD (PRD FR 6).</summary>
@@ -305,8 +348,8 @@ public sealed class PortalAdminService
         if (password.Length < 8)
             throw new PortalValidationException("пароль короче 8 символов (password policy realm)");
         await _kc.SetPasswordAsync(userId, password, temporary, ct);
-        _logger.LogInformation("админ {Admin} сменил пароль пользователя {UserId} (temporary={Temporary})",
-            admin.Identity?.Name, userId, temporary);
+        _logger.LogInformation("админ {AdminId} сменил пароль пользователя {UserId} (temporary={Temporary})",
+            AdminIdOf(admin), userId, temporary);
     }
 
     /// <summary>
@@ -372,6 +415,9 @@ public sealed class PortalAdminService
         if (clean.Length is < 1 or > 100) errors.Add("имя группы: 1–100 символов");
         if (clean.Contains('/')) errors.Add("имя группы не может содержать '/' (группы плоские, контракт jwt-claims.md §3)");
         if (clean.Contains(' ')) errors.Add("имя группы не может содержать пробелы");
+        // аудит 01.12.2026, M7: только буквы (в т.ч. кириллица), цифры, «.», «_», «-» — имя попадает в UI (списки, confirm),
+        // кавычки/скобки/<>& там не нужны; валидация на входе страхует от XSS при любом способе вывода
+        if (!GroupName.IsValid(clean)) errors.Add($"имя группы: 1–100 символов — {GroupName.Rule}");
         if (errors.Count > 0) throw new PortalValidationException("имя группы не прошло валидацию", errors);
 
         // префикс организации добавляет портал; явное указание чужого/своего префикса запрещено
@@ -392,7 +438,7 @@ public sealed class PortalAdminService
             throw new PortalValidationException($"группа {fullName} уже существует");
 
         var id = await _kc.CreateGroupAsync(fullName, ct);
-        _logger.LogInformation("админ {Admin} создал группу {Group}", admin.Identity?.Name, fullName);
+        _logger.LogInformation("админ {AdminId} создал группу {Group}", AdminIdOf(admin), fullName);
         return new PortalGroupView(id, fullName);
     }
 
@@ -405,7 +451,7 @@ public sealed class PortalAdminService
         if (!IsOwnOrgGroupName(org.Alias!, group.Name))
             throw new PortalForbiddenException($"группа '{group.Name}' вне организации {org.Alias}");
         await _kc.DeleteGroupAsync(groupId, ct);
-        _logger.LogInformation("админ {Admin} удалил группу {Group}", admin.Identity?.Name, group.Name);
+        _logger.LogInformation("админ {AdminId} удалил группу {Group}", AdminIdOf(admin), group.Name);
         return group.Name!;
     }
 
@@ -431,9 +477,18 @@ public sealed class PortalAdminService
 
         if (await _kc.GetOrganizationByAliasAsync(alias, ct) is not null)
             throw new PortalValidationException($"организация {alias} уже существует");
+
+        // аудит 01.12.2026, L7: префиксные коллизии. Принадлежность группы организации проверяется по префиксу имени
+        // `<alias>-`, поэтому alias `orga-x` сделал бы группы `orga-x-*` «своими» для админа `orga`
+        var allOrgs = await _kc.ListOrganizationsAsync(ct);
+        var collides = allOrgs.Select(o => o.Alias).Where(a => !string.IsNullOrEmpty(a))
+            .FirstOrDefault(a => a!.StartsWith(alias + "-", StringComparison.Ordinal) || alias.StartsWith(a + "-", StringComparison.Ordinal));
+        if (collides is not null)
+            throw new PortalValidationException($"alias '{alias}' конфликтует по префиксу с организацией '{collides}' (префиксы групп `<alias>-`)");
+
         await _kc.CreateOrganizationAsync(alias, name?.Trim() ?? alias, available, ct);
-        _logger.LogInformation("суперадмин {Admin} создал организацию {Alias}: services={Services}",
-            admin.Identity?.Name, alias, string.Join(",", available));
+        _logger.LogInformation("суперадмин {AdminId} создал организацию {Alias}: services={Services}",
+            AdminIdOf(admin), alias, string.Join(",", available));
         return new PortalOrgView(alias, name?.Trim() ?? alias, available);
     }
 
@@ -447,17 +502,21 @@ public sealed class PortalAdminService
         var available = NormalizeServiceNames(services, errors);
         if (errors.Count > 0) throw new PortalValidationException("availableServices не прошёл валидацию", errors);
         await _kc.UpdateOrganizationAsync(org.Id!, name?.Trim() is { Length: > 0 } n ? n : org.Name!, available, ct);
-        _logger.LogInformation("суперадмин {Admin} обновил организацию {Alias}: services={Services}",
-            admin.Identity?.Name, alias, string.Join(",", available));
+        _logger.LogInformation("суперадмин {AdminId} обновил организацию {Alias}: services={Services}",
+            AdminIdOf(admin), alias, string.Join(",", available));
         return new PortalOrgView(org.Alias!, name?.Trim() is { Length: > 0 } n2 ? n2 : org.Name!, available);
     }
 
     // ── приватное ──────────────────────────────────────────────────────────────
 
+    /// <summary>Идентификатор администратора для лога: <c>sub</c> (аудит 01.12.2026, L9: e-mail/preferred_username в лог не пишем — политика AGENTS.md).</summary>
+    private static string AdminIdOf(ClaimsPrincipal admin)
+        => admin.FindFirst("sub")?.Value ?? admin.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "unknown";
+
     private static void RequireSuperAdmin(ClaimsPrincipal admin)
     {
         if (!IsSuperAdmin(admin))
-            throw new PortalForbiddenException("операция доступна только суперадмину (пользователю вне организаций)");
+            throw new PortalForbiddenException("операция доступна только суперадмину (роль superadmin)");
     }
 
     /// <summary>Инвариант 1: целевой пользователь обязан состоять в организации администратора.</summary>

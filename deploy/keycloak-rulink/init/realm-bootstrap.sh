@@ -126,7 +126,10 @@ if ! kc get users/profile -r "$REALM" 2>/dev/null | grep -q '"name" : "services"
 fi
 
 # ---------- 2. realm roles (фиксированные; создаёт только этот скрипт/суперадмин) ----------
-for role in user admin auditor; do
+# superadmin — роль суперадмина ПОРТАЛА (аудит безопасности 01.12.2026, H2): управление организациями доступно
+# только при её наличии (fail-closed). Порталом не назначается; до 01.12 суперадмином портала считался любой
+# пользователь без клейма organization (в т.ч. токены client_credentials).
+for role in user admin auditor superadmin; do
   if kc get "roles/$role" -r "$REALM" --fields name --format csv --noquotes 2>/dev/null | grep -q .; then
     log "role $role уже есть"
   else
@@ -271,6 +274,16 @@ else
   log "клиент portal обновлён"
 fi
 set_client_scope_default "$portal_id" "$org_scope"
+
+# audience mapper клиента portal (аудит безопасности 01.12.2026, M1): клейм aud access-токенов = [account, portal],
+# чтобы портал принимал только токены, выпущенные для него (Identity:Audience=portal в appsettings/compose портала).
+# ПОРЯДОК РАЗВЁРТЫВАНИЯ: сначала этот скрипт (маппер), затем новый образ портала — иначе /api/* отвечает 401.
+if ! kc get "clients/$portal_id/protocol-mappers/models" -r "$REALM" --fields name --format csv --noquotes 2>/dev/null | grep -qx portal-audience; then
+  kc create "clients/$portal_id/protocol-mappers/models" -r "$REALM" \
+    -s name=portal-audience -s protocol=openid-connect -s protocolMapper=oidc-audience-mapper \
+    -s 'config={"included.client.audience":"portal","access.token.claim":"true","introspection.token.claim":"true"}'
+  log "создан audience mapper portal-audience (claim aud access-токена = portal)"
+fi
 
 # demo-api — public (инструкции P2/P3, direct access grants для автотеста task-08;
 # standard flow — OIDC-логин демо-сайта examples/demopage, задание 2 task-04)
@@ -451,6 +464,11 @@ su_has_client_role() { # $1 user id, $2 role
 if ! su_has_client_role "$su_id" realm-admin; then
   kc add-roles -r "$REALM" --uid "$su_id" --cclientid realm-management --rolename realm-admin
   log "суперадмину выдана роль realm-management/realm-admin"
+fi
+# роль superadmin портала (аудит 01.12.2026, H2): без неё суперадмин в портале — обычный пользователь без организации
+if ! user_has_realm_role "$su_id" superadmin; then
+  kc add-roles -r "$REALM" --uid "$su_id" --rolename superadmin
+  log "суперадмину выдана realm-роль superadmin (портал)"
 fi
 
 # сервис-аккаунту portal — минимальные права Admin REST (портал, P4)

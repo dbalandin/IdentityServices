@@ -14,7 +14,7 @@
 </div>
 
 <div class="card">
-    <h2 style="margin-top:0">Что доступно</h2>
+    <h2 class="first">Что доступно</h2>
     @if (Model.IsSuperAdmin)
     {
         <p>Вы суперадмин: <a asp-page="/Organizations">организации и их availableServices</a>.
@@ -45,7 +45,7 @@
 </div>
 
 <div class="card">
-    <h2 style="margin-top:0">API</h2>
+    <h2 class="first">API</h2>
     <p class="muted">Тот же функционал — REST: <code>GET /api/users</code>, <code>POST /api/users</code>,
        <code>GET/PUT /api/users/{id}</code>, <code>GET/POST/DELETE /api/groups</code>, <code>POST /api/users/{id}/password</code>,
        суперадмин — <code>/api/organizations</code>. Авторизация — Bearer-JWT realm rulink.

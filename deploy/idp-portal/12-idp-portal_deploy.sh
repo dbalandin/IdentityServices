@@ -51,7 +51,13 @@ function makeServiceVolumes() {
     echo "Make volume folders (data-protection-keys, logs) and set owner to ${CONTAINERUSER}"
     sudo mkdir -p "${SERVICE_DIR}/data-protection-keys" "${SERVICE_DIR}/logs"
     sudo chown -R "${CONTAINERUSER}":"${CONTAINERUSER}" "${SERVICE_DIR}"
-    sudo chmod -R 755 "${SERVICE_DIR}"
+    # аудит безопасности 01.12.2026 (L5): ключи DataProtection шифруют cookie-сессию и antiforgery — тот, кто их
+    # прочитает, подделает сессию с любыми клеймами. Каталог ключей — только владелец (700), прочее — 750/755:
+    # было `chmod -R 755` → ключи читались всеми пользователями хоста
+    sudo chmod 750 "${SERVICE_DIR}"
+    sudo chmod 700 "${SERVICE_DIR}/data-protection-keys"
+    sudo find "${SERVICE_DIR}/data-protection-keys" -type f -exec chmod 600 {} + 2>/dev/null || true
+    sudo chmod -R u+rwX,g+rX "${SERVICE_DIR}/logs" "${SERVICE_DIR}/resources" 2>/dev/null || true
     echo "-------------------------------"
     echo ""
 }

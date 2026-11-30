@@ -28,7 +28,11 @@ echo "-------------------------------"
 
 echo "Set owner to ${SERVICE_DIR} at end"
 sudo chown -R "${CONTAINERUSER}":"${CONTAINERUSER}" "${SERVICE_DIR}"
-sudo chmod -R 755 "${SERVICE_DIR}"
+# аудит безопасности 01.12.2026 (L5): ключи DataProtection — 700 (только uid контейнера), рабочая папка — 750
+# (было chmod -R 755 → ключи читались всеми пользователями хоста)
+sudo chmod 750 "${SERVICE_DIR}"
+sudo chmod -R u+rwX,go-rwx "${SERVICE_DIR}/data-protection-keys"
+sudo chmod -R u+rwX,g+rX "${SERVICE_DIR}/logs" "${SERVICE_DIR}/resources" 2>/dev/null || true
 echo "-------------------------------"
 
 cd "${ROOT_DIR}/${COMPOSE_DIR}"

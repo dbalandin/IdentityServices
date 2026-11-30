@@ -22,6 +22,17 @@
       # в этом репозитории и в .env сервиса секрета нет
       IDENTITY__CLIENTSECRET: ${PORTAL_CLIENT_SECRET}
       IDENTITY__REQUIREHTTPSMETADATA: "true"
+      # аудит безопасности 01.12.2026 (docs/portal.security.md):
+      # M1 — строгая проверка aud access-токенов /api/*: принимаются только токены, выпущенные для клиента portal
+      #      (audience mapper portal-audience на клиенте — realm-bootstrap.sh; тот же ключ в appsettings.json образа)
+      IDENTITY__AUDIENCE: portal
+      # M4 — cookie-сессия 2 ч sliding (было 8 ч по умолчанию библиотеки) + проверка пользователя по Keycloak
+      #      раз в Portal:SessionCheckInterval (10 мин, appsettings.json): disabled/удалён/исключён из организации → вход заново
+      IDENTITY__COOKIELIFETIME: "02:00:00"
+      # M5 — сервис-клиент Admin REST отдельный от клиента OIDC-логина (права только users/groups/organizations).
+      #      Пусто (по умолчанию) — используется клиент portal, как раньше. Секрет — только общий .env стенда
+      PORTAL__ADMINCLIENTID: ${PORTAL_ADMIN_CLIENT_ID:-}
+      PORTAL__ADMINCLIENTSECRET: ${PORTAL_ADMIN_CLIENT_SECRET:-}
       # режим библиотеки IdentityService: Hybrid = UI по cookie, /api/* и Bearer — JWT
       # (тот же ключ в appsettings.json образа; здесь — явно)
       IDENTITY__MODE: Hybrid

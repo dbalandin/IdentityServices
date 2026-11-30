@@ -340,8 +340,12 @@ public sealed class KeycloakAdminClient
     }
 }
 
-/// <summary>Кэш service-токена клиентa portal (client_credentials): один на процесс, обновляется до истечения.
-/// Учётные данные клиента — те же, что для OIDC-логина (<see cref="IdentityConfiguration"/>).</summary>
+/// <summary>
+/// Кэш service-токена для Admin REST (client_credentials): один на процесс, обновляется до истечения.
+/// Учётные данные — <see cref="PortalOptions.AdminClientId"/>/<see cref="PortalOptions.AdminClientSecret"/> (отдельный
+/// сервис-клиент с правами только на users/groups/organizations, аудит 01.12.2026 M5); если клиент не задан —
+/// клиент OIDC-логина (<see cref="IdentityConfiguration"/>), как раньше.
+/// </summary>
 public sealed class AdminTokenProvider
 {
     private readonly HttpClient _http;
@@ -358,6 +362,9 @@ public sealed class AdminTokenProvider
         _identity = identity;
     }
 
+    /// <summary>ClientId, которым портал аутентифицируется в Admin REST (для логов/диагностики).</summary>
+    public string AdminClientId => string.IsNullOrWhiteSpace(_opt.AdminClientId) ? _identity.ClientId : _opt.AdminClientId.Trim();
+
     public async Task<string> GetAccessTokenAsync(CancellationToken ct)
     {
         if (_token is not null && DateTimeOffset.UtcNow < _expiresAt)
@@ -368,20 +375,25 @@ public sealed class AdminTokenProvider
             if (_token is not null && DateTimeOffset.UtcNow < _expiresAt)
                 return _token;
             var baseUri = _opt.KeycloakBaseUrl.TrimEnd('/');
+            var clientId = AdminClientId;
+            var clientSecret = string.IsNullOrWhiteSpace(_opt.AdminClientId)
+                ? _identity.ClientSecret
+                : _opt.AdminClientSecret;
             var form = new Dictionary<string, string>
             {
                 ["grant_type"] = "client_credentials",
-                ["client_id"] = _identity.ClientId,
-                ["client_secret"] = _identity.ClientSecret
+                ["client_id"] = clientId,
+                ["client_secret"] = clientSecret
                     ?? throw new InvalidOperationException(
-                        "Identity:ClientSecret не задан (env PORTAL_CLIENT_SECRET / IDENTITY__CLIENTSECRET)"),
+                        $"секрет клиента {clientId} для Admin REST не задан (env PORTAL__ADMINCLIENTSECRET / PORTAL_ADMIN_CLIENT_SECRET " +
+                        "или PORTAL_CLIENT_SECRET для клиента OIDC-логина)"),
             };
             using var resp = await _http.PostAsync(
                 $"{baseUri}/realms/{_opt.Realm}/protocol/openid-connect/token",
                 new FormUrlEncodedContent(form), ct);
             if (!resp.IsSuccessStatusCode)
                 throw new KeycloakAdminException(
-                    $"client_credentials для {_identity.ClientId}: Keycloak ответил {resp.StatusCode}");
+                    $"client_credentials для {clientId}: Keycloak ответил {resp.StatusCode}");
             using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
             _token = doc.RootElement.GetProperty("access_token").GetString()
                 ?? throw new KeycloakAdminException("token endpoint не вернул access_token");

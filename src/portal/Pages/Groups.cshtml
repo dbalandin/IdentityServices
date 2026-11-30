@@ -16,8 +16,10 @@
             <tr>
                 <td>@g.Name</td>
                 <td>
+                    @* подтверждение удаления — в wwwroot/js/portal.js по data-атрибутам (текст), а не в onsubmit="…":
+                       имя группы с кавычкой выполнялось бы как скрипт (аудит безопасности 01.12.2026, M7) *@
                     <form method="post" asp-page-handler="Delete" class="inline"
-                          onsubmit="return confirm('Удалить группу @g.Name?')">
+                          data-confirm="Удалить группу" data-name="@g.Name">
                         <input type="hidden" name="id" value="@g.Id" />
                         <button type="submit" class="danger">удалить</button>
                     </form>

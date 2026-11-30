@@ -28,8 +28,9 @@
         {
             <span>@User.Identity.Name</span>
             @* выход — эндпоинт библиотеки IdentityService (MapRulinkAccount): cookie + сессия Keycloak;
-               POST, чтобы logout нельзя было вызвать картинкой/ссылкой *@
-            <form method="post" action="/Account/Logout" style="display:inline">
+               только POST с antiforgery-токеном (asp-antiforgery — форма без asp-page, токен генерируется явно),
+               чтобы logout нельзя было вызвать картинкой/ссылкой с чужого сайта (аудит 01.12.2026, L2) *@
+            <form method="post" action="/Account/Logout" asp-antiforgery="true" style="display:inline">
                 <button type="submit" style="background:none;border:none;color:#c9d6ff;cursor:pointer;text-decoration:underline">Выйти</button>
             </form>
         }

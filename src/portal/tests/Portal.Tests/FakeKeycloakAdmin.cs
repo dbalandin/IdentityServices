@@ -31,12 +31,28 @@ public sealed class FakeKeycloakAdmin
 
     public sealed record FakeGroup(string Id, string Name);
 
+    /// <summary>id суперадмина root в фейке (сессия/токены тестов используют его как sub).</summary>
+    public const string RootId = "user-root-id";
+
+    /// <summary>Учётные данные сервис-клиента Admin REST (Portal:AdminClientId/AdminClientSecret в тесте M5).</summary>
+    public const string AdminClientId = "portal-admin";
+    public const string AdminClientSecret = "test-admin-secret";
+
     public ConcurrentDictionary<string, FakeUser> Users { get; } = new();
     public ConcurrentDictionary<string, FakeOrg> Orgs { get; } = new();
     public ConcurrentDictionary<string, FakeGroup> Groups { get; } = new();
 
     /// <summary>Лог выданных client_credentials-токенов (для проверок сервис-аккаунта).</summary>
     public ConcurrentQueue<string> ServiceTokensIssued { get; } = new();
+
+    /// <summary>Последняя форма запроса к token endpoint (client_credentials: client_id/client_secret).</summary>
+    public string? LastTokenForm { get; set; }
+
+    /// <summary>
+    /// Провалить запрос к Admin REST (500), если предикат вернул true — эмуляция ошибки Keycloak на конкретном шаге
+    /// (проверка компенсации при создании пользователя, недоступности Admin REST при проверке сессии).
+    /// </summary>
+    public Func<HttpRequestMessage, bool>? FailOn { get; set; }
 
     /// <summary>
     /// Эмуляция KC/прокси, у которых список организаций ВСЕГДА без attributes (игнорирует briefRepresentation):
@@ -52,6 +68,7 @@ public sealed class FakeKeycloakAdmin
         foreach (var (id, name) in new[]
                  {
                      ("role-user-id", "user"), ("role-admin-id", "admin"), ("role-auditor-id", "auditor"),
+                     ("role-superadmin-id", "superadmin"), // аудит 01.12.2026 H2: роль суперадмина портала
                  })
             _roles[name] = new KcRoleJson(id, name);
 
@@ -89,6 +106,14 @@ public sealed class FakeKeycloakAdmin
             "cryptoservice cadastralservice cadastralanalyticservice");
         Seed("erin@orgb.example.com", "Erin", "Erson", orgb, ["user"], ["orgb-team-b"],
             "cryptoservice");
+
+        // суперадмин — вне организаций (OrgId пустой, ни в один список членов не попадает), с ролью superadmin портала
+        var root = new FakeUser(RootId, "root@rulink.example", "Super", "Admin", OrgId: "",
+            Roles: ["user", "superadmin"], GroupIds: [], ServicesAttr: "")
+        {
+            PasswordSet = true,
+        };
+        Users[root.Id] = root;
     }
 
     private readonly Dictionary<string, KcRoleJson> _roles = new();
@@ -108,13 +133,17 @@ public sealed class FakeKeycloakAdmin
             var method = req.Method.Method;
             var query = req.RequestUri.Query;
 
-            // ── token endpoint (client_credentials для сервис-аккаунта portal) ──
+            // ── token endpoint (client_credentials для сервис-аккаунта Admin REST) ──
             if (path == "/realms/rulink/protocol/openid-connect/token" && method == "POST")
             {
                 var form = await req.Content!.ReadAsStringAsync(ct);
+                s.LastTokenForm = form;
                 if (!form.Contains("grant_type=client_credentials"))
                     return Json(HttpStatusCode.BadRequest, new { error = "unsupported_grant_type" });
-                if (!form.Contains("client_id=portal") || !form.Contains("client_secret=test-secret"))
+                // клиент OIDC-логина (portal) либо отдельный сервис-клиент portal-admin (аудит 01.12.2026 M5)
+                var known = form.Contains("client_id=portal&") && form.Contains("client_secret=test-secret")
+                            || form.Contains($"client_id={AdminClientId}&") && form.Contains($"client_secret={AdminClientSecret}");
+                if (!known)
                     return Json(HttpStatusCode.Unauthorized, new { error = "invalid_client" });
                 var token = $"svc-token-{Guid.NewGuid():N}";
                 s.ServiceTokensIssued.Enqueue(token);
@@ -124,6 +153,8 @@ public sealed class FakeKeycloakAdmin
             // ── admin REST ──────────────────────────────────────────────────────
             const string admin = "/admin/realms/rulink";
             if (!path.StartsWith(admin)) return new HttpResponseMessage(HttpStatusCode.NotFound);
+            if (s.FailOn?.Invoke(req) == true)
+                return new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StringContent("fake failure") };
             var rest = path[admin.Length..].TrimStart('/');
             var parts = rest.Split('/');
 

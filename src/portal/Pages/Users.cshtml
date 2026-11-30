@@ -92,19 +92,5 @@
         <button type="submit">Создать</button>
     </form>
 </div>
-<script>
-    // «Изменить при входе» и «Запретить смену пароля» вместе не выбираются: отмеченный флаг блокирует второй
-    // (заблокированный чекбокс в форму не отправляется; сервер проверяет то же самое — на случай подделки запроса)
-    (function () {
-        var a = document.getElementById("ChangeAtNextLogin"), b = document.getElementById("PasswordChangeDisabled");
-        if (!a || !b) return;
-        function sync() {
-            if (a.checked && b.checked) (a.disabled ? a : b).checked = false;
-            b.disabled = a.checked;
-            a.disabled = b.checked;
-        }
-        a.addEventListener("change", sync);
-        b.addEventListener("change", sync);
-        sync();
-    })();
-</script>
+@* взаимное исключение флагов пароля — в wwwroot/js/portal.js (без инлайн-скрипта, аудит 01.12.2026 M7):
+   отмеченный флаг блокирует второй, сервер проверяет то же самое *@

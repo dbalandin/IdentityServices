@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -139,6 +140,42 @@ public class DemopageFactory : WebApplicationFactory<Program>
     public static HttpRequestMessage WithCookie(HttpRequestMessage request, string cookie)
     {
         request.Headers.Add("Cookie", cookie);
+        return request;
+    }
+
+    private static readonly Regex CsrfToken =
+        new(@"name=""__RequestVerificationToken""[^>]*value=""([^""]+)""", RegexOptions.Compiled);
+
+    /// <summary>
+    /// Antiforgery-токен и cookie формы «Выйти» из _Layout — страница запрашивается С cookie-сессией, как браузер
+    /// (токен привязан к состоянию аутентификации). Выход — только POST с этим токеном (аудит 01.12.2026, L2).
+    /// </summary>
+    public async Task<(string Token, string Cookie)> GetAntiforgeryFromPageAsync(string sessionCookie, string path = "/Index")
+    {
+        using var client = CreateClientNoRedirect();
+        using var resp = await client.SendAsync(WithCookie(new HttpRequestMessage(HttpMethod.Get, path), sessionCookie));
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var html = await resp.Content.ReadAsStringAsync();
+        var m = CsrfToken.Match(html);
+        Assert.True(m.Success, "на странице нет __RequestVerificationToken (форма выхода в _Layout)");
+        return (m.Groups[1].Value, resp.Headers.TryGetValues("Set-Cookie", out var values)
+            ? string.Join("; ", values.Select(c => c.Split(';')[0]))
+            : "");
+    }
+
+    /// <summary>POST /Account/Logout — как форма «Выйти»: antiforgery-токен в теле, cookie сессии и antiforgery-cookie в заголовке.</summary>
+    public static HttpRequestMessage LogoutPost(string? sessionCookie = null, (string Token, string Cookie)? antiforgery = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/Account/Logout");
+        if (antiforgery is { } af)
+            request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = af.Token,
+            });
+        var cookies = new List<string>(2);
+        if (sessionCookie is not null) cookies.Add(sessionCookie);
+        if (antiforgery is { } a && a.Cookie.Length > 0) cookies.Add(a.Cookie);
+        if (cookies.Count > 0) request.Headers.Add("Cookie", string.Join("; ", cookies));
         return request;
     }
 }

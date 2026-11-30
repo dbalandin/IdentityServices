@@ -12,15 +12,23 @@ namespace Demopage.Tests;
 /// </summary>
 public sealed class ProductionEnvironmentTests
 {
-    [Theory]
-    [InlineData("GET")]
-    [InlineData("POST")] // форма «Выйти» в _Layout делает POST
-    public async Task Logout_In_Production_Redirects_To_Idp(string method)
+    [Fact]
+    public async Task Logout_In_Production_Is_Post_Only_With_Antiforgery_Token()
     {
+        // форма «Выйти» в _Layout делает POST с antiforgery-токеном (аудит 01.12.2026, L2); GET больше не выходит —
+        // и это 405, а не 500 через UseExceptionHandler
         using var factory = DemopageFactory.CreateProduction();
+        using var client = factory.CreateClientNoRedirect();
 
-        using var resp = await factory.CreateClientNoRedirect()
-            .SendAsync(new HttpRequestMessage(new HttpMethod(method), "/Account/Logout"));
+        using var get = await client.GetAsync("/Account/Logout");
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, get.StatusCode);
+
+        var cookie = await factory.SignInCookieAsync("alice");
+        using var noToken = await client.SendAsync(DemopageFactory.LogoutPost(cookie));
+        Assert.Equal(HttpStatusCode.BadRequest, noToken.StatusCode);
+
+        var antiforgery = await factory.GetAntiforgeryFromPageAsync(cookie);
+        using var resp = await client.SendAsync(DemopageFactory.LogoutPost(cookie, antiforgery));
 
         Assert.Equal(HttpStatusCode.Redirect, resp.StatusCode);
         Assert.StartsWith(MockOidcAuthority.EndSessionEndpoint, resp.Headers.Location!.ToString());

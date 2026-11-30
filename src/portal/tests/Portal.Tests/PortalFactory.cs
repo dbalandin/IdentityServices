@@ -34,6 +34,8 @@ public sealed class PortalFactory : WebApplicationFactory<Program>
         builder.UseSetting("Identity:Authority", MockOidcAuthority.AuthorityUrl);
         builder.UseSetting("Portal:KeycloakBaseUrl", "http://kc");
         builder.UseSetting("Identity:ClientSecret", MockOidcAuthority.PortalClientSecret);
+        // аудит 01.12.2026 M4: сессия проверяется по Keycloak (enabled, членство, роли) — в тестах на каждом запросе
+        builder.UseSetting("Portal:SessionCheckInterval", "00:00:00");
         builder.ConfigureServices(services =>
         {
             // HttpDocumentRetriever с RequireHttps=false — адрес мока http
@@ -123,8 +125,14 @@ public sealed class PortalFactory : WebApplicationFactory<Program>
         return request;
     }
 
-    /// <summary>Токен пользователя realm (контракт §4): organization/roles/groups.</summary>
+    /// <summary>Токен пользователя realm (контракт §4): organization/roles/groups; aud = portal (аудит 01.12.2026 M1 —
+    /// портал принимает только токены своего клиента, Identity:Audience=portal в appsettings.json).</summary>
     public string TokenFor(string email, string? organization, string[] roles, string[] groups,
         string services = "")
-        => Authority.IssueToken(TestTokens.Build(email, organization, roles, groups, services));
+        => TokenForAudience(MockOidcAuthority.PortalClientId, email, organization, roles, groups, services);
+
+    /// <summary>Токен для другой аудитории (например demo-api) — портал должен его отклонить.</summary>
+    public string TokenForAudience(string audience, string email, string? organization, string[] roles, string[] groups,
+        string services = "")
+        => Authority.IssueToken(TestTokens.Build(email, organization, roles, groups, services), audience: audience);
 }
