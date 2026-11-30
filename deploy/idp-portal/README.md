@@ -110,3 +110,9 @@ curl -s -o /dev/null -w "%{http_code}\n" https://idp-portal.rulink.io/  # 302 �
 Healthcheck контейнера — `GET /api/me` без токена → `401` (приложение отвечает, Keycloak не нужен).
 `/` анонимно → `302` на Keycloak — проверяет связку с IdP (discovery + PAR), только вручную: при
 недоступном Keycloak `/` отдаёт 500, а не 302.
+
+После рестарта всего стека (`update-compose.sh`) discovery Keycloak ещё ~1 мин недоступен ПОСЛЕ того, как
+`keycloak-rulink` стал `healthy`: в это время `/`, `/Users`, `/Organizations` по публичному URL отвечают `500`
+(в логе портала — `IDX20803`/`IDX20807` «Unable to retrieve document from …/.well-known/openid-configuration»),
+затем `302`. 30.11: контейнер healthy через 35 с, discovery заработал к ~70–90 с. Проверку `/` делайте не раньше
+чем через ~90 с после старта стека — иначе ложная тревога и три ERROR в логе портала.
