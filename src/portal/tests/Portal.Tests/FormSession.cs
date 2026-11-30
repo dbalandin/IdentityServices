@@ -16,6 +16,13 @@ internal sealed class FormSession(string cookie, HttpClient client)
     private static readonly Regex CsrfToken =
         new(@"name=""__RequestVerificationToken""[^>]*value=""([^""]+)""", RegexOptions.Compiled);
 
+    private static readonly Regex InputTag = new(@"<input\b[^>]*>", RegexOptions.Compiled);
+
+    /// <summary>Тег &lt;input&gt; с заданными name и value (порядок атрибутов не важен) или null — для проверок чекбоксов.</summary>
+    public static string? Input(string html, string field, string value)
+        => InputTag.Matches(html).Select(m => m.Value)
+            .FirstOrDefault(t => t.Contains($@"name=""{field}""") && t.Contains($@"value=""{value}"""));
+
     private readonly Dictionary<string, string> _cookies = Parse(cookie);
 
     /// <summary>Код последнего ответа.</summary>

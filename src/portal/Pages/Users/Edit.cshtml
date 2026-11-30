@@ -50,12 +50,17 @@ else
                     <span class="muted">групп нет</span>
                 }
             </div>
-            <label>Сервисы (availableServices организации: @string.Join(", ", Model.OrgServices))</label>
-            <div class="checks">
-                @foreach (var s in ServiceCatalog.Services)
+            <label>Сервисы (availableServices организации из Keycloak: @(Model.OrgServices.Count > 0 ? string.Join(", ", Model.OrgServices.Select(s => s.Title)) : "—"))</label>
+            <div class="checks column">
+                @* список — атрибут организации availableServices (Keycloak); надпись — title из Data/services.yml, нет записи — значение атрибута;
+                   назначенные пользователю сервисы отмечены; вне набора организации — disabled и при сохранении снимаются *@
+                @foreach (var s in Model.ServiceOptions)
                 {
-                    var available = Model.OrgServices.Contains(s);
-                    <label><input type="checkbox" name="SelectedServices" value="@s" checked="@Model.SelectedServices.Contains(s)" disabled="@(!available)" /> @s<span class="muted">@(available ? "" : " (недоступен для организации)")</span></label>
+                    <label><input type="checkbox" name="SelectedServices" value="@s.Name" checked="@Model.SelectedServices.Contains(s.Name)" disabled="@(!s.Available)" /> @s.Title@(s.Title == s.Name ? "" : $" <span class=\"muted\">({s.Name})</span>")@(s.Available ? "" : " <span class=\"muted\">(не входит в availableServices организации — при сохранении будет снят)</span>")</label>
+                }
+                @if (Model.ServiceOptions.Count == 0)
+                {
+                    <span class="muted">сервисов нет</span>
                 }
             </div>
             <p class="muted">Сервисы, недоступные для организации, отключены и при сохранении будут сняты.</p>

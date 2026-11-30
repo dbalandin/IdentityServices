@@ -209,6 +209,30 @@ public sealed class PortalApiTests : IClassFixture<PortalFactory>
     }
 
     [Fact]
+    public async Task CreateUser_With_Service_From_Keycloak_Outside_Catalog_Succeeds()
+    {
+        // Keycloak — мастер-данные availableServices (task-12): сервис, которого нет в ServiceCatalog, но который
+        // задан организации в Keycloak (атрибут availableServices), назначается пользователю
+        var orga = _factory.FakeAdmin.Orgs["org-orga-id"];
+        _factory.FakeAdmin.Orgs["org-orga-id"] = orga with { Services = [.. orga.Services, "someservice"] };
+        try
+        {
+            using var alice = Alice();
+            using var resp = await PostJsonAsync(alice, "/api/users", new
+            {
+                email = "some@orga.example.com", role = "user",
+                groups = Array.Empty<string>(), services = new[] { "someservice", "cryptoservice" },
+            });
+            Assert.Equal(HttpStatusCode.Created, resp.StatusCode);
+            Assert.Equal("someservice cryptoservice", _factory.FakeAdmin.User("some@orga.example.com").ServicesAttr);
+        }
+        finally
+        {
+            _factory.FakeAdmin.Orgs["org-orga-id"] = orga;
+        }
+    }
+
+    [Fact]
     public async Task CreateUser_With_Role_Outside_Fixed_Set_Is_400()
     {
         using var alice = Alice();
@@ -295,6 +319,48 @@ public sealed class PortalApiTests : IClassFixture<PortalFactory>
         Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
         Assert.Equal(["cadastralanalyticservice"],
             _factory.FakeAdmin.Orgs.Values.Single(o => o.Alias == "orgc").Services.ToList());
+    }
+
+    [Fact]
+    public async Task Organizations_List_Reads_AvailableServices_From_Keycloak_Attributes()
+    {
+        // KC 26 отвечает на список организаций кратким представлением (без attributes) — портал запрашивает
+        // briefRepresentation=false; фейк повторяет это поведение (без параметра attributes нет)
+        using var root = Root();
+        var orgs = await GetJsonAsync(root, "/api/organizations");
+        foreach (var alias in new[] { "orga", "orgb" })
+        {
+            var org = orgs.EnumerateArray().Single(o => o.GetProperty("alias").GetString() == alias);
+            Assert.Equal(["cadastralanalyticservice", "cadastralservice", "cryptoservice"],
+                org.GetProperty("availableServices").EnumerateArray().Select(v => v.GetString()!).OrderBy(s => s).ToList());
+        }
+    }
+
+    [Fact]
+    public async Task Org_Attributes_Are_Read_Even_If_List_Omits_Them()
+    {
+        // KC/прокси без briefRepresentation: список всегда без attributes → портал дочитывает GET /organizations/{id}
+        _factory.FakeAdmin.ListOmitsAttributes = true;
+        try
+        {
+            using var root = Root();
+            var orgs = await GetJsonAsync(root, "/api/organizations");
+            Assert.Equal(3, orgs.EnumerateArray()
+                .Single(o => o.GetProperty("alias").GetString() == "orga").GetProperty("availableServices").GetArrayLength());
+
+            using var alice = Alice();
+            using var created = await PostJsonAsync(alice, "/api/users", new
+            {
+                email = "brief@orga.example.com", role = "user",
+                groups = Array.Empty<string>(), services = new[] { "cryptoservice" },
+            });
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            Assert.Equal("cryptoservice", _factory.FakeAdmin.User("brief@orga.example.com").ServicesAttr);
+        }
+        finally
+        {
+            _factory.FakeAdmin.ListOmitsAttributes = false;
+        }
     }
 
     [Fact]

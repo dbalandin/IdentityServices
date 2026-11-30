@@ -19,7 +19,16 @@ public class UsersModel : PageModel
 
     public IReadOnlyList<PortalUserView> Users { get; private set; } = [];
     public IReadOnlyList<PortalGroupView> Groups { get; private set; } = [];
-    public IReadOnlyList<string> OrgServices { get; private set; } = [];
+
+    /// <summary>
+    /// availableServices организации — из атрибута организации в Keycloak (task-12): имя — значение атрибута,
+    /// надпись — title из Data/services.yml (нет записи — само имя). Чекбоксы «Сервисы» формы создания.
+    /// </summary>
+    public IReadOnlyList<PortalServiceView> OrgServices { get; private set; } = [];
+
+    /// <summary>Не удалось прочитать availableServices из Keycloak — форма создания показывает пустой список сервисов (с пояснением).</summary>
+    public string? OrgServicesLoadError { get; private set; }
+
     public string? Organization => User.Organization();
 
     [BindProperty] public string Email { get; set; } = "";
@@ -82,15 +91,21 @@ public class UsersModel : PageModel
     private static string OrDash(IReadOnlyList<string> items)
         => items.Count == 0 ? "—" : string.Join(", ", items);
 
-    private async Task<IReadOnlyList<string>> GetOrgServicesAsync(CancellationToken ct)
+    /// <summary>Название сервиса для таблицы: title из Data/services.yml, нет записи — само имя.</summary>
+    public string ServiceTitle(string name) => _svc.ServiceTitle(name);
+
+    private async Task<IReadOnlyList<PortalServiceView>> GetOrgServicesAsync(CancellationToken ct)
     {
         try
         {
-            var orgs = await _svc.ListOrganizationsForAdminAsync(User, ct);
-            return orgs;
+            OrgServicesLoadError = null;
+            return await _svc.ListOrgAvailableServicesAsync(User, ct);
         }
-        catch
+        catch (Exception ex)
         {
+            // чекбоксы сервисов берутся из Keycloak (мастер-данные): без них создание возможно, но сервисы не назначить
+            _logger.LogError(ex, "availableServices организации");
+            OrgServicesLoadError = "не удалось прочитать availableServices организации из Keycloak: " + ex.Message;
             return [];
         }
     }

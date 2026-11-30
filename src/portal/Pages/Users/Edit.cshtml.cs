@@ -34,11 +34,21 @@ public class EditModel : PageModel
     /// <summary>Realm-роли пользователя как есть (в т.ч. технические) — только для отображения.</summary>
     public IReadOnlyList<string> Roles { get; private set; } = [];
 
+    /// <summary>
+    /// Строка чекбокса сервиса: имя (значение атрибута availableServices, им назначается пользователь), надпись
+    /// (title из Data/services.yml, нет записи — имя) и входит ли сервис в availableServices организации
+    /// (иначе чекбокс disabled — при сохранении сервис будет снят).
+    /// </summary>
+    public sealed record ServiceOption(string Name, string Title, bool Available);
+
     /// <summary>Группы организации администратора (префикс <c>{org}-</c>), доступные для назначения.</summary>
     public IReadOnlyList<PortalGroupView> Groups { get; private set; } = [];
 
-    /// <summary>availableServices организации: сервисы вне этого набора в форме отключены (инвариант 3).</summary>
-    public IReadOnlyList<string> OrgServices { get; private set; } = [];
+    /// <summary>availableServices организации из Keycloak (имя + надпись, task-12); сервисы вне этого набора в форме отключены (инвариант 3).</summary>
+    public IReadOnlyList<PortalServiceView> OrgServices { get; private set; } = [];
+
+    /// <summary>Чекбоксы сервисов: availableServices организации (в порядке атрибута) + назначенные пользователю сервисы вне этого набора (чтобы было видно, что они будут сняты); отмечены назначенные пользователю.</summary>
+    public IReadOnlyList<ServiceOption> ServiceOptions { get; private set; } = [];
 
     /// <summary>Ошибка загрузки/сохранения (вне организации, не найден, Keycloak недоступен) — форма скрыта.</summary>
     public string? LoadError { get; private set; }
@@ -70,7 +80,7 @@ public class EditModel : PageModel
             Role = PrimaryRole(Roles);
             SelectedGroups = (user.Groups ?? []).ToArray();
             SelectedServices = user.Services.ToArray();
-            await LoadLookupsAsync(ct);
+            await LoadLookupsAsync(user.Services, ct);
             IsSelf = IsCurrentUser(Id);
         }
         catch (Exception ex)
@@ -148,10 +158,12 @@ public class EditModel : PageModel
         return true;
     }
 
-    private async Task LoadLookupsAsync(CancellationToken ct)
+    /// <summary>Справочники формы: группы и availableServices организации (Keycloak) + чекбоксы сервисов по назначенным пользователю.</summary>
+    private async Task LoadLookupsAsync(IReadOnlyList<string> userServices, CancellationToken ct)
     {
         Groups = await _svc.ListGroupsAsync(User, ct);
-        OrgServices = await _svc.ListOrganizationsForAdminAsync(User, ct);
+        OrgServices = await _svc.ListOrgAvailableServicesAsync(User, ct);
+        ServiceOptions = ServiceOptionsFor(OrgServices, userServices);
     }
 
     private async Task ReloadForRedisplayAsync(CancellationToken ct)
@@ -161,7 +173,7 @@ public class EditModel : PageModel
             var user = await _svc.GetUserAsync(User, Id, ct);
             Username = user.Username;
             Roles = user.Roles ?? [];
-            await LoadLookupsAsync(ct);
+            await LoadLookupsAsync(user.Services, ct);
         }
         catch (Exception ex)
         {
@@ -191,6 +203,16 @@ public class EditModel : PageModel
 
     private bool IsCurrentUser(string userId)
         => User.FindFirstValue("sub") == userId || User.FindFirstValue(ClaimTypes.NameIdentifier) == userId;
+
+    /// <summary>availableServices организации (available=true) + назначенные пользователю сервисы вне набора (available=false, без дублей).</summary>
+    private IReadOnlyList<ServiceOption> ServiceOptionsFor(IReadOnlyList<PortalServiceView> orgServices,
+        IReadOnlyList<string> userServices)
+    {
+        var options = orgServices.Select(s => new ServiceOption(s.Name, s.Title, Available: true)).ToList();
+        foreach (var s in userServices.Where(s => orgServices.All(o => o.Name != s)))
+            options.Add(new ServiceOption(s, _svc.ServiceTitle(s), Available: false));
+        return options;
+    }
 
     /// <summary>Прикладная роль для формы: admin → auditor → user (технические роли realm не учитываются; при сохранении роли заменяются на user + выбранную).</summary>
     private static string PrimaryRole(IReadOnlyList<string> roles)

@@ -12,12 +12,14 @@ org-изоляция — в логике портала (`PortalAdminService` �
 | OIDC-логин (UI) | confidential-клиент `portal` (создаётся init-скриптом task-02): authorization code + PKCE; cookie-сессия `rulink_idp` (8 ч, sliding), `SaveTokens=false` — токены порталу не нужны. Роли и `organization` довносятся из access-токена, если их нет в ID-токене (`OidcAccessTokenClaims`), поэтому политики UI не зависят от мапперов realm |
 | Выход | `POST /Account/Logout` — эндпоинт библиотеки (`MapRulinkAccount`): удаление cookie + завершение сессии в Keycloak (`end_session_endpoint`), возврат на `/` |
 | API `/api/*` | Bearer-JWT realm `rulink` (подпись + `iss`; `Audience` пуст — `aud` не проверяется, контракт §3). Запрос с заголовком `Authorization: Bearer` на любом маршруте тоже аутентифицируется JWT: невалидный токен — 401 вместо редиректа на логин |
-| Admin REST | сервис-аккаунт того же клиента `portal` (client_credentials; `AdminTokenProvider` кэширует токен, учётные данные — `Identity:ClientId/ClientSecret`); адрес Admin REST — `Portal:KeycloakBaseUrl` |
-| Инварианты | `PortalAdminService`: org-изоляция (403), `services ⊆ availableServices` (400), фиксированные роли/сервисы, префикс групп `<org>-` |
-| Страницы UI | `/` обзор · `/Users` список + создание (в строке кнопка «редактировать») · `/Users/{id}` карточка пользователя: имя/фамилия, активность, роль, группы, сервисы (заменяются целиком), установка пароля (`Pages/Users/Edit.cshtml`; те же `PortalAdminService`, что и `PUT /api/users/{id}`, ошибки валидации — в форме, чужая организация → 403) · `/Groups` · `/Organizations` (суперадмин) |
+| Admin REST | сервис-аккаунт того же клиента `portal` (client_credentials; `AdminTokenProvider` кэширует токен, учётные данные — `Identity:ClientId/ClientSecret`); адрес Admin REST — `Portal:KeycloakBaseUrl`. Список организаций запрашивается с `briefRepresentation=false` (по умолчанию KC 26 отдаёт его **без** `attributes`), а если атрибутов всё равно нет — дочитывается `GET /organizations/{id}` |
+| Инварианты | `PortalAdminService`: org-изоляция (403), `services ⊆ availableServices` организации — набор из Keycloak (400), фиксированные роли, префикс групп `<org>-` |
+| availableServices | мастер-данные о доступных организации сервисах — **Keycloak**: атрибут организации `availableServices`, значения — строки-имена сервисов (task-12). Оттуда берутся чекбоксы «Сервисы» на `/Users` и `/Users/{id}`. Надписи — `ServiceDirectory` из `Data/services.yml` (см. ниже): нет записи — показывается само значение атрибута. `ServiceCatalog.Services` — лишь базовый каталог для форм суперадмина, назначение пользователей он не ограничивает |
+| Страницы UI | `/` обзор · `/Users` список (колонка «Сервисы» — с названиями) + создание (в строке кнопка «редактировать»; чекбоксы «Сервисы» — availableServices организации из Keycloak, в столбик) · `/Users/{id}` карточка пользователя: имя/фамилия, активность, роль, группы, сервисы (заменяются целиком; чекбоксы — из Keycloak, назначенные пользователю отмечены, вне набора организации — disabled и при сохранении снимаются), установка пароля (`Pages/Users/Edit.cshtml`; те же `PortalAdminService`, что и `PUT /api/users/{id}`, ошибки валидации — в форме, чужая организация → 403) · `/Groups` · `/Organizations` (суперадмин) |
 
 Запреты (PRD FR 6): портал **не позволяет** создавать realm-роли (только `user`/`admin`/`auditor`)
-и элементы scope (каталог фиксирован константами `ServiceCatalog`). Суперадмин — аутентифицированный
+и элементы scope — формы суперадмина предлагают базовый каталог `ServiceCatalog`. Какие сервисы доступны
+конкретной организации, решает Keycloak (атрибут `availableServices`; task-12). Суперадмин — аутентифицированный
 пользователь **вне организаций** (клейм `organization` отсутствует; seeded `root@rulink.example`).
 
 ## Запуск (dev)
@@ -68,11 +70,33 @@ dotnet run --urls http://127.0.0.1:10030
 в `WebAppServicesExtensions.AddCustomConfiguration`); ключи DataProtection — на volume
 (`OTECHSERVICE__PERSISTENTKEY=/opt/data-protection-keys`), контейнер работает от uid 1000.
 
+### Справочник сервисов `Data/services.yml`
+
+Названия сервисов для UI (task-12): Keycloak хранит только имена (атрибут организации `availableServices` — строки),
+а человекочитаемые `title`/`url`/`description` лежат в `src/portal/Data/services.yml`:
+
+```yaml
+services:
+  - cadastralservice:          # ключ = значение атрибута availableServices / атрибута services пользователя
+      title: Получение кадастровых данных
+      url: https://cadastral.rulink.io
+      description: …
+```
+
+- Читается один раз при старте (`ServiceDirectory`, YamlDotNet) из `{ContentRootPath}/Data/services.yml`
+  — при `dotnet run` это каталог проекта, в контейнере — `/app`.
+- Нет записи для сервиса → UI показывает само значение атрибута; файла нет / YAML битый → названия не отображаются
+  вообще (портал работает), причина — в лог при старте.
+- **Файл обязан попадать в bin и publish** — `Portal.csproj`: `<None Update="Data\services.yml">` с
+  `CopyToOutputDirectory` и `CopyToPublishDirectory` (`Always`). Образ собирается через `dotnet publish`
+  (`Dockerfile`), поэтому файл уезжает внутри образа; при любой другой публикации проверяйте, что `Data/services.yml`
+  есть в выходном каталоге (без него в UI останутся только имена сервисов).
+
 ## API
 
 | Endpoint | Кто | Что |
 |---|---|---|
-| `GET /api/me`, `GET /api/catalog` | любой аутентифицированный | клеймы / фиксированные константы |
+| `GET /api/me`, `GET /api/catalog` | любой аутентифицированный | клеймы / фиксированные роли и базовый каталог сервисов (доступные организации сервисы — атрибут `availableServices` в Keycloak) |
 | `GET /api/users?search=` | admin своей org | пользователи своей организации |
 | `GET/PUT/DELETE /api/users/{id}` | admin своей org | пользователь своей org (чужая → 403) |
 | `POST /api/users` | admin своей org | создать: email, firstName/lastName, role, groups[], services[], password (temporary) |
@@ -100,22 +124,28 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:10030/api/users/<dave-
 ## Тесты
 
 ```bash
-dotnet test src/portal/tests/Portal.Tests     # 41/41 — без Keycloak (мок IdP + мок Admin REST)
+dotnet test src/portal/tests/Portal.Tests     # 53/53 — без Keycloak (мок IdP + мок Admin REST)
 ```
 
-- `PortalApiTests` (20): орг-изоляция, валидации, суперадмин, анонимный `/api` → 401, UI-challenge → редирект на IdP.
+- `PortalApiTests` (23): орг-изоляция, валидации, суперадмин, анонимный `/api` → 401, UI-challenge → редирект на IdP;
+  availableServices читаются из атрибутов организации Keycloak (список — с `briefRepresentation=false`, fallback —
+  `GET /organizations/{id}`), сервис из Keycloak вне `ServiceCatalog` назначается.
 - `PortalAuthTests` (9) — то, что даёт библиотека: настоящий OIDC-вход (code flow через мок-Keycloak:
   обмен кода с секретом клиента и PKCE, клеймы контракта из access-токена → политика OrgAdmin в UI),
   выход `/Account/Logout` (редирект на `end_session_endpoint`, удаление cookie), заголовок Bearer
   вне `/api` → 401 вместо редиректа, старт без секрета клиента.
-- `PortalUserEditPageTests` (9) — страница `/Users/{id}` после настоящего OIDC-входа: кнопка в списке,
+- `PortalUserEditPageTests` (10) — страница `/Users/{id}` после настоящего OIDC-входа: кнопка в списке,
   данные пользователя в форме, «Сохранить» (профиль/роль/группы/сервисы; PRG + баннер TempData), ошибка
   валидации без частичных изменений, antiforgery (POST без токена → 400), установка пароля,
-  чужая организация и суперадмин → 403. Формы отправляются как из браузера (cookie antiforgery/TempData).
-- `PortalUsersPageTests` (3) — форма «Создать пользователя» на `/Users`: успех → только зелёная плашка с тем,
+  чужая организация и суперадмин → 403; чекбоксы сервисов — из атрибута организации в Keycloak, с названиями
+  из `Data/services.yml`, назначенные пользователю отмечены. Формы отправляются как из браузера (cookie antiforgery/TempData).
+- `PortalUsersPageTests` (4) — форма «Создать пользователя» на `/Users`: успех → только зелёная плашка с тем,
   что назначено (роль/группы/сервисы/пароль), и пользователь создан целиком (в т.ч. членство в организации —
-  Keycloak отвечает там `201 Created`, а не 204); дубль email → только красная. Общий помощник `FormSession`
-  (cookie-сессия OIDC + antiforgery + TempData) — и для страницы `/Users/{id}`.
+  Keycloak отвечает там `201 Created`, а не 204); дубль email → только красная; чекбоксы «Сервисы» —
+  availableServices организации из Keycloak в столбик, с названиями, подделанный чекбокс → красная.
+  Общий помощник `FormSession` (cookie-сессия OIDC + antiforgery + TempData) — и для страницы `/Users/{id}`.
+- `ServiceDirectoryTests` (7) — разбор `Data/services.yml` (BOM/CRLF, список `имя: {title,url,description}`),
+  fallback на имя без записи/при отсутствии файла/при битом YAML, дубли; настоящий файл — через DI тест-хоста.
 
 
 Интеграционные тесты против живого Keycloak + портала — `tests/Identity.IntegrationTests` (task-08).

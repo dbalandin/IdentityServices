@@ -75,6 +75,8 @@ builder.Services.AddHttpClient("keycloak-admin", (sp, http) =>
 });
 builder.Services.AddSingleton<AdminTokenProvider>();
 builder.Services.AddSingleton<KeycloakAdminClient>();
+// справочник названий сервисов (Data/services.yml -> name/title/url/description, task-12): читается один раз при старте
+builder.Services.AddSingleton<ServiceDirectory>();
 builder.Services.AddScoped<PortalAdminService>();
 
 builder.Services.AddRazorPages();

@@ -33,4 +33,19 @@
     </Content>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Справочник сервисов для UI: Data/services.yml (name -> title/url/description, task-12) читается в рантайме,
+         поэтому файл обязан попадать в bin и в publish (см. None Update ниже и README портала). -->
+    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Обязательно копировать при сборке/публикации: справочник названий сервисов читается в рантайме
+         (ServiceDirectory, task-12). Без файла в publish названия не отображаются (остаются значения атрибута). -->
+    <None Update="Data\services.yml">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+      <CopyToPublishDirectory>Always</CopyToPublishDirectory>
+    </None>
+  </ItemGroup>
+
 </Project>
