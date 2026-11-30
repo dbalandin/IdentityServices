@@ -24,6 +24,7 @@ public sealed class FakeKeycloakAdmin
         public bool Enabled = true;
         public bool PasswordTemporary;
         public bool PasswordSet;
+        public bool PasswordChangeDisabled; // атрибут passwordChangeDisabled (признак «запретить смену пароля»)
     }
 
     public sealed record FakeOrg(string Id, string Alias, string Name, HashSet<string> Services);
@@ -204,7 +205,14 @@ public sealed class FakeKeycloakAdmin
 
             // groups
             if (rest == "groups" && method == "GET")
-                return Json(HttpStatusCode.OK, s.Groups.Values.Select(g => new { g.Id, g.Name }));
+            {
+                // KC 26: ?search={name}&exact=true — поиск по имени; без search — верхний уровень с лимитом max
+                var search = Q(query, "search", "");
+                var exact = Q(query, "exact", "false") == "true";
+                return Json(HttpStatusCode.OK, s.Groups.Values
+                    .Where(g => search == "" || (exact ? g.Name == search : g.Name.Contains(search)))
+                    .Select(g => new { g.Id, g.Name }));
+            }
             if (rest == "groups" && method == "POST")
             {
                 var body = await ReadJsonAsync(req, ct);
@@ -258,6 +266,7 @@ public sealed class FakeKeycloakAdmin
                     ServicesAttr: AttrUserServices(root))
                 {
                     Enabled = TryBool(root, "enabled", true),
+                    PasswordChangeDisabled = AttrFlag(root, "passwordChangeDisabled"),
                 };
                 s.Users[user.Id] = user;
                 return new HttpResponseMessage(HttpStatusCode.Created)
@@ -286,6 +295,8 @@ public sealed class FakeKeycloakAdmin
                             : user.ServicesAttr,
                     };
                     updated.Enabled = TryBool(root, "enabled", user.Enabled);
+                    if (root.TryGetProperty("attributes", out _))
+                        updated.PasswordChangeDisabled = AttrFlag(root, "passwordChangeDisabled");
                     s.Users[uid] = updated;
                     return NoContent();
                 }
@@ -389,6 +400,22 @@ public sealed class FakeKeycloakAdmin
             return string.Join(' ', list.EnumerateArray().Select(e => e.GetString() ?? ""));
         }
 
+        // attributes.passwordChangeDisabled — признак «запретить смену пароля» (значение «true»)
+        private static bool AttrFlag(JsonElement root, string name)
+        {
+            if (!root.TryGetProperty("attributes", out var attrs)) return false;
+            return attrs.TryGetProperty(name, out var list)
+                   && list.EnumerateArray().Any(e => string.Equals(e.GetString(), "true", StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>Атрибуты пользователя, как их отдаёт KC: services (строка) и passwordChangeDisabled, если установлен.</summary>
+        private static Dictionary<string, string[]> UserAttributes(FakeUser u)
+        {
+            var attrs = new Dictionary<string, string[]> { ["services"] = [u.ServicesAttr] };
+            if (u.PasswordChangeDisabled) attrs["passwordChangeDisabled"] = ["true"];
+            return attrs;
+        }
+
         private static object UserJson(FakeUser u) => new
         {
             u.Id,
@@ -398,7 +425,7 @@ public sealed class FakeKeycloakAdmin
             u.LastName,
             Enabled = u.Enabled,
             EmailVerified = true,
-            Attributes = new Dictionary<string, string[]> { ["services"] = [u.ServicesAttr] },
+            Attributes = UserAttributes(u),
         };
 
         /// <summary>OrganizationRepresentation: brief (по умолчанию в списке KC 26) — без attributes; полное — с ними.</summary>

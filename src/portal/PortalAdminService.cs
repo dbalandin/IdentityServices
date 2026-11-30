@@ -4,7 +4,13 @@ using Portal.KeycloakAdmin;
 
 namespace Portal;
 
-/// <summary>Запрос на создание пользователя (API + Web UI используют одно и то же).</summary>
+/// <summary>
+/// Запрос на создание пользователя (API + Web UI используют одно и то же).
+/// <see cref="TemporaryPassword"/> — сменить пароль при первом входе (required action UPDATE_PASSWORD);
+/// <see cref="PasswordChangeDisabled"/> — признак «запретить смену пароля» (сохраняется в атрибуте пользователя
+/// <c>passwordChangeDisabled</c>; сам Keycloak 26 смену пароля отдельному пользователю не запрещает).
+/// Вместе не выбираются (иначе 400).
+/// </summary>
 public sealed record CreateUserRequest(
     string Email,
     string? FirstName,
@@ -13,7 +19,8 @@ public sealed record CreateUserRequest(
     IReadOnlyList<string> Groups,
     IReadOnlyList<string> Services,
     string? Password,
-    bool TemporaryPassword);
+    bool TemporaryPassword,
+    bool PasswordChangeDisabled = false);
 
 /// <summary>Запрос на обновление пользователя (назначения заменяются целиком).</summary>
 public sealed record UpdateUserRequest(
@@ -58,7 +65,9 @@ public sealed record PortalOrgView(string Alias, string Name, IReadOnlyList<stri
 ///      известные Keycloak (объединение availableServices организаций — ListKnownServicesAsync), предлагаются
 ///      суперадмину в формах /Organizations, новое имя он вводит сам; портал проверяет только формат имени
 ///      (ServiceName). Data/services.yml даёт только названия для отображения;
-///   4) группы организации именуются с префиксом `<orgAlias>-` (соглашение task-02).
+///   4) группы организации именуются с префиксом `<orgAlias>-` (соглашение task-02);
+///   5) у каждого созданного порталом пользователя есть личная группа `<orgAlias>-<username>_<domain>` (email с «@» → «_»;
+///      PersonalGroupName) — создаётся при создании пользователя, если её ещё нет, и пользователь в неё включается.
 /// Сверх этого портал ничего не умеет — создание realm-ролей и элементов scope API портала не предоставляет.
 /// </summary>
 public sealed class PortalAdminService
@@ -86,6 +95,23 @@ public sealed class PortalAdminService
 
     public static bool IsOwnOrgGroupName(string orgAlias, string? groupName)
         => groupName is not null && groupName.StartsWith(GroupPrefix(orgAlias), StringComparison.Ordinal);
+
+    /// <summary>Максимальная длина имени группы в Keycloak (KEYCLOAK_GROUP.NAME — 255 символов).</summary>
+    public const int MaxGroupNameLength = 255;
+
+    /// <summary>
+    /// Имя личной группы пользователя (инвариант 5): <c>&lt;orgAlias&gt;-&lt;username&gt;_&lt;domain&gt;</c> — email
+    /// (username = email, нижний регистр) с «@» → «_» и префиксом организации (инвариант 4: группа видна в портале
+    /// и не пересекается с группами других организаций). Пример: <c>ivan.petrov@orga.example.com</c> в orga →
+    /// <c>orga-ivan.petrov_orga.example.com</c>.
+    /// </summary>
+    public static string PersonalGroupName(string orgAlias, string email)
+    {
+        var at = email.IndexOf('@');
+        var local = at > 0 ? email[..at] : email;
+        var domain = at >= 0 && at < email.Length - 1 ? email[(at + 1)..] : "";
+        return GroupPrefix(orgAlias) + local + "_" + domain;
+    }
 
     /// <summary>Разрешить организацию администратора (политика OrgAdmin гарантирует роль+клейм; здесь — фактическая организация).</summary>
     private async Task<KcOrganization> RequireAdminOrgAsync(ClaimsPrincipal admin, CancellationToken ct)
@@ -138,6 +164,13 @@ public sealed class PortalAdminService
 
         if (req.Password is { Length: > 0 } pwd && pwd.Length < 8)
             errors.Add("пароль короче 8 символов (password policy realm)");
+        if (req.TemporaryPassword && req.PasswordChangeDisabled)
+            errors.Add("«Изменить при входе» и «Запретить смену пароля» вместе не выбираются — отметьте одно");
+
+        // личная группа (инвариант 5): имя должно уместиться в Keycloak — проверяем ДО первой записи
+        var personalGroupName = PersonalGroupName(org.Alias!, email);
+        if (personalGroupName.Length > MaxGroupNameLength)
+            errors.Add($"email слишком длинный для имени личной группы ({personalGroupName.Length} > {MaxGroupNameLength} символов)");
 
         if (errors.Count > 0)
             throw new PortalValidationException("запрос не прошёл валидацию", errors);
@@ -160,6 +193,8 @@ public sealed class PortalAdminService
             EmailVerified = true,
             Attributes = new() { ["services"] = [string.Join(' ', services)] },
         };
+        if (req.PasswordChangeDisabled)
+            user.Attributes![KcUser.PasswordChangeDisabledAttribute] = ["true"];
         var userId = await _kc.CreateUserAsync(user, ct);
 
         // роли: у каждого есть user; admin/auditor — дополнительные (контракт §4)
@@ -175,13 +210,17 @@ public sealed class PortalAdminService
 
         await _kc.AddOrgMemberAsync(org.Id!, userId, ct);
 
+        // личная группа (инвариант 5): создаётся, если её ещё нет (пользователя пересоздали), пользователь — её член
+        var personalGroupId = await EnsurePersonalGroupAsync(personalGroupName, ct);
+        await _kc.AddUserToGroupAsync(userId, personalGroupId, ct);
+
         if (req.Password is { Length: > 0 } password)
             await _kc.SetPasswordAsync(userId, password, req.TemporaryPassword, ct);
         else
             _logger.LogInformation("пользователь {Email} создан без пароля — задайте пароль или сброс", email);
 
-        _logger.LogInformation("админ {Admin} создал пользователя {Email} в организации {Org}",
-            admin.Identity?.Name, email, org.Alias);
+        _logger.LogInformation("админ {Admin} создал пользователя {Email} в организации {Org} (личная группа {Group})",
+            admin.Identity?.Name, email, org.Alias, personalGroupName);
         return userId;
     }
 
@@ -426,6 +465,26 @@ public sealed class PortalAdminService
     {
         if (!await _kc.IsOrgMemberAsync(orgId, userId, ct))
             throw new PortalForbiddenException("пользователь вне вашей организации");
+    }
+
+    /// <summary>
+    /// Инвариант 5: id личной группы с именем <paramref name="name"/> — существующей (поиск по точному имени, без полного
+    /// списка групп: личных групп по одной на пользователя) или вновь созданной.
+    /// </summary>
+    private async Task<string> EnsurePersonalGroupAsync(string name, CancellationToken ct)
+    {
+        if (await _kc.FindGroupByNameAsync(name, ct) is { Id: { } existing })
+            return existing;
+        try
+        {
+            return await _kc.CreateGroupAsync(name, ct);
+        }
+        catch (PortalValidationException)
+        {
+            // группа создана параллельно (между поиском и созданием) — берём её
+            return (await _kc.FindGroupByNameAsync(name, ct))?.Id
+                ?? throw new KeycloakAdminException($"личная группа {name}: не найдена после конфликта создания");
+        }
     }
 
     /// <summary>

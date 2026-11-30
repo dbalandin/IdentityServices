@@ -169,6 +169,21 @@ public sealed class KeycloakAdminClient
         return await resp.Content.ReadFromJsonAsync<KcGroup>(Json, ct);
     }
 
+    /// <summary>
+    /// Группа с точным именем — без полного списка групп (<see cref="ListGroupsAsync"/> ограничен и не масштабируется
+    /// на личную группу для каждого пользователя). KC 26: <c>GET /groups?search={name}&amp;exact=true</c>;
+    /// имя сверяется ещё раз (регистр поиска зависит от хранилища).
+    /// </summary>
+    public async Task<KcGroup?> FindGroupByNameAsync(string name, CancellationToken ct)
+    {
+        using var req = await AuthedAsync(HttpMethod.Get,
+            $"{AdminBase}/groups?search={Uri.EscapeDataString(name)}&exact=true&max=50", ct: ct);
+        using var resp = await _http.SendAsync(req, ct);
+        if (!resp.IsSuccessStatusCode) return null;
+        var groups = await resp.Content.ReadFromJsonAsync<List<KcGroup>>(Json, ct) ?? [];
+        return groups.FirstOrDefault(g => string.Equals(g.Name, name, StringComparison.Ordinal));
+    }
+
     public async Task<string> CreateGroupAsync(string name, CancellationToken ct)
     {
         using var req = await AuthedAsync(HttpMethod.Post, $"{AdminBase}/groups", new { name }, ct: ct);

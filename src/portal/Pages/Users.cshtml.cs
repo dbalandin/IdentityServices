@@ -39,6 +39,16 @@ public class UsersModel : PageModel
     [BindProperty] public string[] SelectedServices { get; set; } = [];
     [BindProperty] public string? Password { get; set; }
 
+    /// <summary>«Изменить при входе» (по умолчанию): пароль временный — при первом входе Keycloak потребует сменить его (UPDATE_PASSWORD).</summary>
+    [BindProperty] public bool ChangeAtNextLogin { get; set; } = true;
+
+    /// <summary>
+    /// «Запретить смену пароля» (по умолчанию нет): сохраняется в атрибуте пользователя <c>passwordChangeDisabled</c>.
+    /// Сам Keycloak 26 смену пароля отдельному пользователю не запрещает. Вместе с «Изменить при входе» не выбирается
+    /// (в UI второй чекбокс блокируется, сервер проверяет то же самое).
+    /// </summary>
+    [BindProperty] public bool PasswordChangeDisabled { get; set; }
+
     public async Task OnGetAsync(CancellationToken ct)
     {
         try
@@ -60,7 +70,7 @@ public class UsersModel : PageModel
         {
             var req = new CreateUserRequest(
                 Email, FirstName, LastName, Role,
-                SelectedGroups, SelectedServices, Password, TemporaryPassword: true);
+                SelectedGroups, SelectedServices, Password, ChangeAtNextLogin, PasswordChangeDisabled);
             var id = await _svc.CreateUserAsync(User, req, ct);
             TempData["Ok"] = CreatedMessage(id, req);
         }
@@ -77,15 +87,26 @@ public class UsersModel : PageModel
         return RedirectToPage();
     }
 
-    /// <summary>Зелёная плашка после создания: что назначено и что делать дальше (пароль не задан — задать на странице пользователя).</summary>
+    /// <summary>
+    /// Зелёная плашка после создания: что назначено (в т.ч. личная группа <c>&lt;org&gt;-&lt;username&gt;_&lt;domain&gt;</c> — она у каждого
+    /// нового пользователя) и что делать дальше (пароль не задан — задать на странице пользователя).
+    /// </summary>
     private string CreatedMessage(string id, CreateUserRequest req)
     {
         var role = string.IsNullOrWhiteSpace(req.Role) ? "user" : req.Role.Trim();
-        var text = $"Пользователь {(req.Email ?? "").Trim().ToLowerInvariant()} создан (id {id}). " +
-                   $"Роль: {role}; группы: {OrDash(req.Groups)}; сервисы: {OrDash(req.Services)}.";
-        return text + (req.Password is { Length: > 0 }
-            ? " Установлен временный пароль — при первом входе пользователь сменит его сам."
-            : " Пароль не задан — задайте его на странице пользователя (кнопка «редактировать»).");
+        var email = (req.Email ?? "").Trim().ToLowerInvariant();
+        var groups = new List<string> { PortalAdminService.PersonalGroupName(Organization ?? "", email) + " (личная)" };
+        groups.AddRange(req.Groups);
+        var text = $"Пользователь {email} создан (id {id}). " +
+                   $"Роль: {role}; группы: {string.Join(", ", groups)}; сервисы: {OrDash(req.Services)}.";
+        if (req.Password is not { Length: > 0 })
+            return text + " Пароль не задан — задайте его на странице пользователя (кнопка «редактировать»).";
+        if (req.TemporaryPassword)
+            return text + " Установлен временный пароль — при первом входе пользователь сменит его сам.";
+        return text + " Пароль установлен."
+            + (req.PasswordChangeDisabled
+                ? " Признак «запретить смену пароля» сохранён (сам Keycloak смену пароля не запрещает)."
+                : "");
     }
 
     private static string OrDash(IReadOnlyList<string> items)

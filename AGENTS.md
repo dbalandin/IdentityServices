@@ -38,7 +38,7 @@ docker compose --env-file ../.env up -d && ./init-realm.sh
 # тесты без живого окружения (моки):
 dotnet test examples/demo-api/tests/DemoApi.Tests   # 21 (контракт JWT/эндпоинты, мок-authority)
 dotnet test examples/demopage/tests/Demopage.Tests  # 19 (OIDC-логин/выход + настоящий code flow через мок IdP, мок demo-api)
-dotnet test src/portal/tests/Portal.Tests           # 64 (орг-изоляция портала, OIDC-вход/выход через IdentityService, страницы /Users, /Users/{id}, /Organizations и обзорная /: availableServices и реестр сервисов — только из Keycloak, локального каталога сервисов в портале нет; названия из Data/services.yml; мок IdP + мок Admin REST)
+dotnet test src/portal/tests/Portal.Tests           # 69 (орг-изоляция портала, OIDC-вход/выход через IdentityService, страницы /Users, /Users/{id}, /Organizations и обзорная /: availableServices и реестр сервисов — только из Keycloak, локального каталога сервисов в портале нет; названия из Data/services.yml; личная группа и флаги пароля при создании пользователя; мок IdP + мок Admin REST)
 
 # интеграционные тесты живого окружения (сами skip, если не поднято; tests/README.md):
 set -a; . ./.env; set +a

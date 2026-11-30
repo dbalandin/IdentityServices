@@ -250,8 +250,116 @@ public sealed class PortalApiTests : IClassFixture<PortalFactory>
         Assert.Contains("user", created.Roles);
         Assert.Contains("auditor", created.Roles);                        // роль назначена
         Assert.Contains("group-orga-team-a-id", created.GroupIds);        // группа назначена
+        // личная группа — по email: <org>-<username>_<domain> (инвариант 5), пользователь — её член
+        Assert.Contains("orga-new.user_orga.example.com",
+            created.GroupIds.Select(id => _factory.FakeAdmin.Groups[id].Name));
         Assert.Equal("cryptoservice cadastralservice", created.ServicesAttr); // атрибут services
         Assert.True(created.PasswordTemporary);                           // temporary + UPDATE_PASSWORD
+        Assert.False(created.PasswordChangeDisabled);                     // признака «запретить смену пароля» нет
+    }
+
+    [Fact]
+    public async Task CreateUser_Adds_Personal_Group_Named_From_Email_And_Reuses_It()
+    {
+        // личная группа: email → <org>-<username>_<domain> (нижний регистр, «@» → «_», префикс организации);
+        // при пересоздании пользователя группа не дублируется, а переиспользуется
+        using var alice = Alice();
+        using var first = await PostJsonAsync(alice, "/api/users", new
+        {
+            email = "Ivan.Petrov@Orga.Example.com", role = "user",
+            groups = Array.Empty<string>(), services = Array.Empty<string>(),
+        });
+        try
+        {
+            Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+            const string groupName = "orga-ivan.petrov_orga.example.com";
+            var group = _factory.FakeAdmin.Groups.Values.Single(g => g.Name == groupName);
+            Assert.Equal([group.Id], _factory.FakeAdmin.User("ivan.petrov@orga.example.com").GroupIds.ToList());
+
+            // та же почта в другой организации — своя личная группа (префикс не даёт пересечься)
+            using var dave = Dave();
+            using var other = await PostJsonAsync(dave, "/api/users", new
+            {
+                email = "ivan.petrov@orgb.example.com", role = "user",
+                groups = Array.Empty<string>(), services = Array.Empty<string>(),
+            });
+            Assert.Equal(HttpStatusCode.Created, other.StatusCode);
+            Assert.Contains(_factory.FakeAdmin.Groups.Values, g => g.Name == "orgb-ivan.petrov_orgb.example.com");
+
+            // пользователь удалён и создан снова: группа уже есть — новая не создаётся
+            _factory.FakeAdmin.Users.TryRemove(_factory.FakeAdmin.User("ivan.petrov@orga.example.com").Id, out _);
+            using var again = await PostJsonAsync(alice, "/api/users", new
+            {
+                email = "ivan.petrov@orga.example.com", role = "user",
+                groups = Array.Empty<string>(), services = Array.Empty<string>(),
+            });
+            Assert.Equal(HttpStatusCode.Created, again.StatusCode);
+            Assert.Equal([group.Id], _factory.FakeAdmin.User("ivan.petrov@orga.example.com").GroupIds.ToList());
+            Assert.Equal(1, _factory.FakeAdmin.Groups.Values.Count(g => g.Name == groupName));
+        }
+        finally
+        {
+            foreach (var email in new[] { "ivan.petrov@orga.example.com", "ivan.petrov@orgb.example.com" })
+            {
+                var u = _factory.FakeAdmin.Users.Values.FirstOrDefault(x => x.Username == email);
+                if (u is not null) _factory.FakeAdmin.Users.TryRemove(u.Id, out _);
+            }
+            foreach (var name in new[] { "orga-ivan.petrov_orga.example.com", "orgb-ivan.petrov_orgb.example.com" })
+                foreach (var g in _factory.FakeAdmin.Groups.Values.Where(g => g.Name == name).ToList())
+                    _factory.FakeAdmin.Groups.TryRemove(g.Id, out _);
+        }
+    }
+
+    [Fact]
+    public async Task CreateUser_Password_Flags_Are_Mutually_Exclusive()
+    {
+        // temporaryPassword («Изменить при входе») → UPDATE_PASSWORD; passwordChangeDisabled → признак в атрибуте
+        // и постоянный пароль; оба вместе → 400 до первой записи (ни пользователя, ни личной группы)
+        using var alice = Alice();
+        using var temporary = await PostJsonAsync(alice, "/api/users", new
+        {
+            email = "tmp@orga.example.com", role = "user",
+            groups = Array.Empty<string>(), services = Array.Empty<string>(),
+            password = "temporary-Passw0rd", temporaryPassword = true,
+        });
+        using var locked = await PostJsonAsync(alice, "/api/users", new
+        {
+            email = "locked@orga.example.com", role = "user",
+            groups = Array.Empty<string>(), services = Array.Empty<string>(),
+            password = "temporary-Passw0rd", temporaryPassword = false, passwordChangeDisabled = true,
+        });
+        try
+        {
+            Assert.Equal(HttpStatusCode.Created, temporary.StatusCode);
+            var tmp = _factory.FakeAdmin.User("tmp@orga.example.com");
+            Assert.True(tmp.PasswordTemporary);
+            Assert.False(tmp.PasswordChangeDisabled);
+
+            Assert.Equal(HttpStatusCode.Created, locked.StatusCode);
+            var lk = _factory.FakeAdmin.User("locked@orga.example.com");
+            Assert.False(lk.PasswordTemporary);
+            Assert.True(lk.PasswordChangeDisabled);
+        }
+        finally
+        {
+            foreach (var email in new[] { "tmp@orga.example.com", "locked@orga.example.com" })
+            {
+                var u = _factory.FakeAdmin.Users.Values.FirstOrDefault(x => x.Username == email);
+                if (u is not null) _factory.FakeAdmin.Users.TryRemove(u.Id, out _);
+                foreach (var g in _factory.FakeAdmin.Groups.Values.Where(g => g.Name == Portal.PortalAdminService.PersonalGroupName("orga", email)).ToList())
+                    _factory.FakeAdmin.Groups.TryRemove(g.Id, out _);
+            }
+        }
+
+        using var both = await PostJsonAsync(alice, "/api/users", new
+        {
+            email = "both@orga.example.com", role = "user",
+            groups = Array.Empty<string>(), services = Array.Empty<string>(),
+            password = "temporary-Passw0rd", temporaryPassword = true, passwordChangeDisabled = true,
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, both.StatusCode);
+        Assert.DoesNotContain(_factory.FakeAdmin.Users.Values, u => u.Username == "both@orga.example.com");
+        Assert.DoesNotContain(_factory.FakeAdmin.Groups.Values, g => g.Name == "orga-both_orga.example.com");
     }
 
     [Fact]

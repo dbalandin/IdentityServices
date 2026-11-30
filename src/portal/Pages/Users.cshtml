@@ -61,23 +61,50 @@
                 <label><input type="checkbox" name="SelectedGroups" value="@g.Name" /> @g.Name</label>
             }
         </div>
-        <label>Сервисы (availableServices организации из Keycloak: @(Model.OrgServices.Count > 0 ? string.Join(", ", Model.OrgServices.Select(s => s.Title)) : "—"))</label>
-        <div class="checks column">
-            @* список — атрибут организации availableServices (Keycloak); надпись — title из Data/services.yml, нет записи — значение атрибута *@
-            @foreach (var s in Model.OrgServices)
-            {
-                <label><input type="checkbox" name="SelectedServices" value="@s.Name" /> @s.Title@(s.Title == s.Name ? "" : $" <span class=\"muted\">({s.Name})</span>")</label>
-            }
-            @if (Model.OrgServices.Count == 0)
-            {
-                <span class="muted">@(Model.OrgServicesLoadError ?? "у организации нет доступных сервисов (атрибут availableServices в Keycloak пуст)")</span>
-            }
-        </div>
-        <p class="muted">Отметьте сервисы, доступные пользователю, — подмножество availableServices организации (набор ведётся в Keycloak).</p>
-        <label asp-for="Password">Временный пароль (опционально, минимум 8 символов)</label>
-        <input type="password" asp-for="Password" autocomplete="new-password" />
-        <p class="muted">При заданном пароле пользователю будет назначен required action <code>UPDATE_PASSWORD</code> —
-           при первом входе он сменит пароль сам.</p>
+        <fieldset class="section">
+            <legend>Доступные сервисы</legend>
+            <div class="checks column">
+                @* список — атрибут организации availableServices (Keycloak); надпись — title из Data/services.yml, нет записи — значение атрибута *@
+                @foreach (var s in Model.OrgServices)
+                {
+                    <label><input type="checkbox" name="SelectedServices" value="@s.Name" /> @s.Title@(s.Title == s.Name ? "" : $" <span class=\"muted\">({s.Name})</span>")</label>
+                }
+                @if (Model.OrgServices.Count == 0)
+                {
+                    <span class="muted">@(Model.OrgServicesLoadError ?? "у организации нет доступных сервисов (атрибут availableServices в Keycloak пуст)")</span>
+                }
+            </div>
+            <p class="muted">Отметьте сервисы, доступные пользователю, — подмножество availableServices организации (набор ведётся в Keycloak).</p>
+        </fieldset>
+        <fieldset class="section">
+            <legend>Пароль</legend>
+            <label asp-for="Password">Пароль</label>
+            <input type="password" asp-for="Password" autocomplete="new-password" />
+            <p class="muted">Минимум 8 символов. Без пароля пользователь будет создан, задать его можно на странице пользователя.</p>
+            <div class="checks column">
+                <label><input type="checkbox" asp-for="ChangeAtNextLogin" /> Изменить при входе</label>
+                <p class="muted">При первом входе Keycloak потребует сменить пароль (required action <code>UPDATE_PASSWORD</code>).</p>
+                <label><input type="checkbox" asp-for="PasswordChangeDisabled" /> Запретить смену пароля</label>
+                <p class="muted">Сохраняется признак в атрибуте пользователя <code>passwordChangeDisabled</code> — для приложений.
+                   Сам Keycloak не запрещает смену пароля отдельному пользователю: в Account Console пользователь сможет его сменить.</p>
+            </div>
+        </fieldset>
         <button type="submit">Создать</button>
     </form>
 </div>
+<script>
+    // «Изменить при входе» и «Запретить смену пароля» вместе не выбираются: отмеченный флаг блокирует второй
+    // (заблокированный чекбокс в форму не отправляется; сервер проверяет то же самое — на случай подделки запроса)
+    (function () {
+        var a = document.getElementById("ChangeAtNextLogin"), b = document.getElementById("PasswordChangeDisabled");
+        if (!a || !b) return;
+        function sync() {
+            if (a.checked && b.checked) (a.disabled ? a : b).checked = false;
+            b.disabled = a.checked;
+            a.disabled = b.checked;
+        }
+        a.addEventListener("change", sync);
+        b.addEventListener("change", sync);
+        sync();
+    })();
+</script>

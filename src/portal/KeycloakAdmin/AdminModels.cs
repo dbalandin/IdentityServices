@@ -21,6 +21,19 @@ public sealed class KcUser
         Attributes is not null && Attributes.TryGetValue("services", out var values)
             ? (values.SelectMany(v => v.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToList())
             : [];
+
+    /// <summary>
+    /// Атрибут-признак «запретить смену пароля». Keycloak 26 не умеет запрещать смену пароля отдельному пользователю
+    /// (Account Console меняет его через application-initiated action без проверки прав), поэтому признак — данные для
+    /// продуктовых UI и дальнейших решений, а не ограничение самого Keycloak.
+    /// </summary>
+    public const string PasswordChangeDisabledAttribute = "passwordChangeDisabled";
+
+    /// <summary>Установлен ли признак «запретить смену пароля» (атрибут <see cref="PasswordChangeDisabledAttribute"/> = «true»).</summary>
+    [JsonIgnore]
+    public bool PasswordChangeDisabled =>
+        Attributes is not null && Attributes.TryGetValue(PasswordChangeDisabledAttribute, out var values)
+        && values.Any(v => string.Equals(v.Trim(), "true", StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>GroupRepresentation (портал работает с группами верхнего уровня `<org>-*`).</summary>

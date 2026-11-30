@@ -94,7 +94,7 @@
 | `email`, `email_verified`, `preferred_username` | string / bool; `preferred_username` = `email` (username = email, план §2.7) | да | стандарт Keycloak |
 | `name`, `given_name`, `family_name` | string | нет (если заполнены в профиле) | стандарт (client scope `profile`) |
 | `organization` | **string — имя организации** | да (для пользователей) | встроенный organization mapper (task-02): у пользователя ровно одна организация, поэтому значение — плоское имя, не массив |
-| `groups` | **array of string — имена групп без пути** | да (может быть пустым) | group membership mapper (task-02): «Full group path» = OFF → только имена групп |
+| `groups` | **array of string — имена групп без пути** | да (может быть пустым) | group membership mapper (task-02): «Full group path» = OFF → только имена групп. В т.ч. личная группа `<orgAlias>-<username>_<domain>` — по одной на созданного порталом пользователя |
 | `realm_access.roles` | array of string | да | стандарт: роли пользователя в realm |
 | `resource_access.<client>.roles` | object | нет | стандарт: клиентские роли |
 | `scope` | string — только стандартные OIDC-значения (`openid`, `email`, `profile` и имена подключённых client scope) | да | стандарт Keycloak (v1.1: сервисы сюда НЕ входят) |
@@ -141,6 +141,12 @@
 (`/Organizations`, `/api/organizations`). Портал проверяет только формат имени — 1–64 символа, латинские буквы/цифры,
 `.`, `_`, `-`, без пробелов (иначе сломался бы формат «через пробел»). API портала: `GET /api/services` —
 availableServices своей организации (`[{name, title}]`), `GET /api/catalog` — роли (константы) и реестр имён.
+
+Личные группы (30.11): при создании пользователя через портал ему создаётся группа `<orgAlias>-<username>_<domain>`
+(email в нижнем регистре с «@» → «_», например `orga-ivan.petrov_orga.example.com`), и пользователь в неё включается —
+она попадает в клейм `groups` наряду с обычными группами организации. Признак «запретить смену пароля» — атрибут
+пользователя `passwordChangeDisabled` (`true`): в токены не маппится и самим Keycloak не ограничивает смену пароля
+(см. «Создание пользователя» в README портала).
 
 ## 5. Lifetime токенов
 
