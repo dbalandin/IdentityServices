@@ -10,8 +10,13 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- тесты — отдельный проект ниже по дереву; исключаем из web-приложения -->
+    <!-- тесты — отдельный проект ниже по дереву; исключаем из web-приложения ЦЕЛИКОМ: не только Compile, но и
+         Content/None. Иначе default-globs захватывают tests/Portal.Tests/bin|obj и при каждой сборке копируют их
+         в bin web-проекта — вложенность растёт от сборки к сборке (найдено на 83 уровнях: MSB3030, переполнение
+         длины пути), а publish раздувается (~40 МБ tests/…). -->
     <Compile Remove="tests/**" />
+    <Content Remove="tests/**" />
+    <None Remove="tests/**" />
   </ItemGroup>
 
   <ItemGroup>

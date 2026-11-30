@@ -31,9 +31,17 @@
     {
         <p>У вас нет роли <code>admin</code> — управление пользователями/группами недоступно.</p>
     }
-    <h2>Фиксированные константы (создавать нельзя)</h2>
-    <p class="muted">Роли: <code>@string.Join("</code>, <code>", ServiceCatalog.Roles)</code></p>
-    <p class="muted">Сервисы: <code>@string.Join("</code>, <code>", ServiceCatalog.Services)</code></p>
+    <h2>Роли и сервисы</h2>
+    <p class="muted">Роли (фиксированные, создавать нельзя): <code>@string.Join("</code>, <code>", ServiceCatalog.Roles)</code></p>
+    @* сервисы — не константы портала, а данные Keycloak (availableServices организации / реестр известных имён) *@
+    @if (Model.ServicesLoadError is not null)
+    {
+        <p class="muted">@Model.ServicesHeading: @Model.ServicesLoadError</p>
+    }
+    else
+    {
+        <p class="muted">@Model.ServicesHeading: @(Model.Services.Count > 0 ? string.Join(", ", Model.Services.Select(Portal.Pages.IndexModel.ServiceLabel)) : "—")</p>
+    }
 </div>
 
 <div class="card">

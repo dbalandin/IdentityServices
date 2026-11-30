@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Portal.Tests;
@@ -9,13 +10,17 @@ namespace Portal.Tests;
 /// <summary>
 /// Интеграционные тесты портала (task-07, DoD из плана §7 P4) на фейке Admin REST:
 /// org-изоляция (admin A ↔ org B), валидации (services ⊆ availableServices,
-/// фиксированные роли/сервисы, префикс групп), суперадмин-функции.
+/// фиксированные роли, имена сервисов, префикс групп), суперадмин-функции. Сервисы — только из Keycloak
+/// (атрибут availableServices организаций; локального каталога в портале нет).
 /// Живой прогон против Keycloak — task-08 (tests/Identity.IntegrationTests).
 /// </summary>
 public sealed class PortalApiTests : IClassFixture<PortalFactory>
 {
     private readonly PortalFactory _factory;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    // сервисы seeded-организаций фейка (jwt-claims.md §4) — по алфавиту, как их отдаёт реестр
+    private static readonly string[] SeedServices = ["cadastralanalyticservice", "cadastralservice", "cryptoservice"];
 
     public PortalApiTests(PortalFactory factory) => _factory = factory;
 
@@ -41,6 +46,16 @@ public sealed class PortalApiTests : IClassFixture<PortalFactory>
     private static async Task<HttpResponseMessage> PutJsonAsync(HttpClient client, string url, object body)
         => await client.PutAsJsonAsync(url, body, Json);
 
+    private static async Task<JsonElement> FindByNameAsync(HttpClient client, string url, string name)
+        => (await GetJsonAsync(client, url)).EnumerateArray().Single(s => s.GetProperty("name").GetString() == name);
+
+    private static List<string> Strings(JsonElement array)
+        => array.EnumerateArray().Select(e => e.GetString()!).ToList();
+
+    /// <summary>Поле <c>name</c> у каждого элемента массива <c>[{name, title}]</c> (выдача /api/services).</summary>
+    private static List<string> Names(JsonElement array)
+        => array.EnumerateArray().Select(e => e.GetProperty("name").GetString()!).ToList();
+
     // ── /api/me, каталог ────────────────────────────────────────────────────────
 
     [Fact]
@@ -53,18 +68,90 @@ public sealed class PortalApiTests : IClassFixture<PortalFactory>
         Assert.False(me.GetProperty("isSuperAdmin").GetBoolean());
         var roles = me.GetProperty("roles").EnumerateArray().Select(r => r.GetString()).ToList();
         Assert.Contains("admin", roles);
-        Assert.Equal(3, me.GetProperty("catalog").GetProperty("services").GetArrayLength());
+        // каталог: роли — константы портала, сервисы — реестр Keycloak (объединение availableServices организаций)
+        var catalog = me.GetProperty("catalog");
+        Assert.Equal(["user", "admin", "auditor"], Strings(catalog.GetProperty("roles")));
+        Assert.Equal(SeedServices, Strings(catalog.GetProperty("services")));
     }
 
     [Fact]
-    public async Task Catalog_Returns_Fixed_Constants()
+    public async Task Catalog_Returns_Fixed_Roles_And_Services_Registered_In_Keycloak()
     {
-        using var bob = Bob();
-        var catalog = await GetJsonAsync(bob, "/api/catalog");
-        Assert.Equal(["user", "admin", "auditor"],
-            catalog.GetProperty("roles").EnumerateArray().Select(r => r.GetString()).ToList());
-        Assert.Equal(["cryptoservice", "cadastralservice", "cadastralanalyticservice"],
-            catalog.GetProperty("services").EnumerateArray().Select(r => r.GetString()).ToList());
+        // локального каталога сервисов нет: /api/catalog отдаёт имена, которые Keycloak уже знает
+        // (объединение availableServices всех организаций) — новое имя у одной организации попадает в каталог
+        var orgb = _factory.FakeAdmin.Orgs["org-orgb-id"];
+        _factory.FakeAdmin.Orgs["org-orgb-id"] = orgb with { Services = [.. orgb.Services, "partnerservice"] };
+        try
+        {
+            using var bob = Bob(); // любой аутентифицированный пользователь, не только суперадмин
+            var catalog = await GetJsonAsync(bob, "/api/catalog");
+            Assert.Equal(["user", "admin", "auditor"], Strings(catalog.GetProperty("roles")));
+            Assert.Equal(["cadastralanalyticservice", "cadastralservice", "cryptoservice", "partnerservice"],
+                Strings(catalog.GetProperty("services")));
+        }
+        finally
+        {
+            _factory.FakeAdmin.Orgs["org-orgb-id"] = orgb;
+        }
+    }
+
+    [Fact]
+    public async Task Known_Services_Skip_Attribute_Values_That_Are_Not_Service_Names()
+    {
+        // Keycloak не ограничивает значения атрибута: «мусор» (например JSON «первой редакции» task-12) остаётся
+        // в наборе своей организации (читается как есть), но в реестр известных имён не попадает
+        var orgb = _factory.FakeAdmin.Orgs["org-orgb-id"];
+        const string json = "{\"name\":\"cadastraldms\",\"title\":\"Мониторинг\"}";
+        _factory.FakeAdmin.Orgs["org-orgb-id"] = orgb with { Services = [.. orgb.Services, json] };
+        try
+        {
+            using var root = Root();
+            var services = Strings((await GetJsonAsync(root, "/api/catalog")).GetProperty("services"));
+            Assert.Equal(SeedServices, services);
+
+            using var dave = Dave();
+            var own = Names(await GetJsonAsync(dave, "/api/services"));
+            Assert.Equal(4, own.Count);
+            Assert.Contains(json, own);
+        }
+        finally
+        {
+            _factory.FakeAdmin.Orgs["org-orgb-id"] = orgb;
+        }
+    }
+
+    [Fact]
+    public async Task Org_Admin_Gets_Own_AvailableServices_From_Keycloak()
+    {
+        // GET /api/services — availableServices СВОЕЙ организации (тот же источник, что чекбоксы /Users), с надписями;
+        // надпись — title из Data/services.yml (файл ведёт владелец — ожидание из того же справочника через DI)
+        var directory = _factory.Services.GetRequiredService<ServiceDirectory>();
+        Assert.NotEqual("cadastralservice", directory.DisplayNameOf("cadastralservice")); // предусловие: запись есть в yaml
+
+        var orga = _factory.FakeAdmin.Orgs["org-orga-id"];
+        _factory.FakeAdmin.Orgs["org-orga-id"] = orga with { Services = ["cryptoservice", "someservice"] };
+        try
+        {
+            using var alice = Alice();
+            var services = await GetJsonAsync(alice, "/api/services");
+            Assert.Equal(["cryptoservice", "someservice"], Names(services));
+            Assert.Equal(directory.DisplayNameOf("cryptoservice"),
+                (await FindByNameAsync(alice, "/api/services", "cryptoservice")).GetProperty("title").GetString());
+            Assert.Equal("someservice",
+                (await FindByNameAsync(alice, "/api/services", "someservice")).GetProperty("title").GetString()); // нет записи в yaml — имя
+
+            using var dave = Dave(); // другая организация — её собственный набор
+            Assert.Equal(SeedServices, Names(await GetJsonAsync(dave, "/api/services")).OrderBy(s => s).ToList());
+        }
+        finally
+        {
+            _factory.FakeAdmin.Orgs["org-orga-id"] = orga;
+        }
+
+        using var root = Root(); // у суперадмина нет организации — только реестр (/api/catalog)
+        Assert.Equal(HttpStatusCode.Forbidden, (await root.GetAsync("/api/services")).StatusCode);
+        using var anonymous = _factory.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/services")).StatusCode);
     }
 
     [Fact]
@@ -364,14 +451,63 @@ public sealed class PortalApiTests : IClassFixture<PortalFactory>
     }
 
     [Fact]
-    public async Task SuperAdmin_Cannot_Create_Org_With_Unknown_Service()
+    public async Task SuperAdmin_Creates_Org_With_New_Service_Name_That_Becomes_Known()
     {
+        // локального каталога нет: имя, которого Keycloak ещё не знал, — не ошибка, а новый элемент реестра
+        // (scope организации задаёт суперадмин, PRD FR 6); после создания оно предлагается и остальным.
+        // alias уникален: SuperAdmin_Lists_Creates_And_Updates_Organizations оставляет в фейке свою orgc
+        using var root = Root();
+        using var created = await PostJsonAsync(root, "/api/organizations", new
+        {
+            alias = "orgnew", name = "Org New",
+            services = new[] { "cryptoservice", "newservice", " cryptoservice " },
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var org = _factory.FakeAdmin.Orgs.Values.Single(o => o.Alias == "orgnew");
+        try
+        {
+            Assert.Equal(["cryptoservice", "newservice"], org.Services.OrderBy(s => s).ToList()); // trim + без дубля
+
+            var catalog = Strings((await GetJsonAsync(root, "/api/catalog")).GetProperty("services"));
+            Assert.Equal(["cadastralanalyticservice", "cadastralservice", "cryptoservice", "newservice"], catalog);
+        }
+        finally
+        {
+            _factory.FakeAdmin.Orgs.TryRemove(org.Id, out _); // иначе new-service попадёт в реестр для остальных тестов
+        }
+    }
+
+    [Fact]
+    public async Task SuperAdmin_Cannot_Create_Org_With_Invalid_Service_Name()
+    {
+        // имя сервиса — идентификатор без пробелов (атрибут services и клейм — строка имён через пробел):
+        // каждое недопустимое имя — своя строка в details[], организация не создаётся
         using var root = Root();
         using var resp = await PostJsonAsync(root, "/api/organizations", new
         {
-            alias = "orgbad", name = "Bad", services = new[] { "not-in-catalog" },
+            alias = "orgbad", name = "Bad",
+            services = new[] { "cryptoservice", "bad name", "{\"name\":\"json\"}", "-leading", new string('x', 65) },
         });
         Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        var body = JsonDocument.Parse(await resp.Content.ReadAsStringAsync()).RootElement;
+        var details = Strings(body.GetProperty("details"));
+        Assert.Equal(4, details.Count);
+        Assert.All(details, d => Assert.Contains("недопустимое имя сервиса", d));
+        Assert.Contains(details, d => d.Contains("'bad name'"));
+        Assert.DoesNotContain(_factory.FakeAdmin.Orgs.Values, o => o.Alias == "orgbad");
+    }
+
+    [Fact]
+    public async Task SuperAdmin_Cannot_Set_Invalid_Service_Name_On_Existing_Org()
+    {
+        using var root = Root();
+        using var resp = await PutJsonAsync(root, "/api/organizations/orgb", new
+        {
+            services = new[] { "cryptoservice", "bad name" },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        Assert.Equal(SeedServices,
+            _factory.FakeAdmin.Orgs["org-orgb-id"].Services.OrderBy(s => s).ToList()); // набор не тронут
     }
 
     // ── UI smoke ────────────────────────────────────────────────────────────────

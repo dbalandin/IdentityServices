@@ -1,7 +1,5 @@
 using System.Security.Claims;
 using System.Text.Json;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Diagnostics;
 using IdentityService;
 using NLog;
 using Portal;
@@ -15,7 +13,8 @@ using WebAppServicesExtensions;
 //   • API /api/* — Bearer-JWT (токены realm rulink; UI ходит с cookie);
 //   • Admin REST — от сервис-аккаунта клиента portal (client_credentials);
 //   • org-изоляция и валидации — PortalAdminService (единственное место инвариантов);
-//   • роли и элементы scope зафиксированы константами ServiceCatalog — создания нет.
+//   • роли зафиксированы константами ServiceCatalog — создания нет; каталога сервисов в портале нет:
+//     availableServices организаций и реестр известных имён — Keycloak (PortalAdminService).
 // Аутентификация — библиотека IdentityService (AddRulinkIdentityService, MapRulinkAccount,
 // KeycloakClaims, RealmRolesTransformer): собственных схем и хелперов в портале нет.
 // Секреты: только из окружения (PORTAL_CLIENT_SECRET), в репо/конфиге их нет.
@@ -30,13 +29,6 @@ builder.Services.AddCustomDataProtection(builder.Configuration);
 // Add ForwardedHeaders for proxy support
 builder.Services.AddForwardHeaders();
 
-// ── аутентификация — библиотека IdentityService (AddRulinkIdentityService) ────
-// Режим Hybrid (Identity:Mode): /api/* и запросы с Authorization: Bearer — JWT realm rulink
-// (401 без редиректа); UI — cookie + OIDC-логин на Keycloak (code + PKCE). Диспетчер схем,
-// перенос клеймов контракта в сессию (OidcAccessTokenClaims) и realm_access.roles → роли
-// (RealmRolesTransformer) — в библиотеке; собственных схем и хелперов в портале нет.
-// Параметры — секция Identity (appsettings.json / env Identity__*): Authority, ClientId,
-// ClientSecret, SaveTokens=false (токены в cookie порталу не нужны). Ошибки — при старте.
 var identity = IdentityConfiguration.FromConfiguration(builder.Configuration);
 
 // Секрет confidential-клиента portal — только из окружения: IDENTITY__CLIENTSECRET, а если он не задан —
@@ -124,7 +116,7 @@ app.MapRulinkAccount();
 
 // ── API ──────────────────────────────────────────────────────────────────────
 
-app.MapGet("/api/me", (ClaimsPrincipal user) => Results.Ok(new
+app.MapGet("/api/me", async (ClaimsPrincipal user, PortalAdminService svc, CancellationToken ct) => Results.Ok(new
 {
     name = user.Identity?.Name,
     email = user.FindFirst("email")?.Value,
@@ -132,18 +124,29 @@ app.MapGet("/api/me", (ClaimsPrincipal user) => Results.Ok(new
     roles = user.FindAll(ClaimTypes.Role).Select(c => c.Value).ToList(),
     groups = user.Groups(),
     isSuperAdmin = PortalAdminService.IsSuperAdmin(user),
-    catalog = new { roles = ServiceCatalog.Roles, services = ServiceCatalog.Services },
+    // роли — константы портала; сервисы — из Keycloak (объединение availableServices организаций)
+    catalog = new
+    {
+        roles = ServiceCatalog.Roles,
+        services = (await svc.ListKnownServicesAsync(ct)).Select(s => s.Name).ToList(),
+    },
 }))
-.WithSummary("Кто я: клеймы + фиксированный каталог ролей/сервисов")
+.WithSummary("Кто я: клеймы, фиксированные роли, реестр сервисов из Keycloak")
 .RequireAuthorization();
 
-app.MapGet("/api/catalog", () => Results.Ok(new
+app.MapGet("/api/catalog", async (PortalAdminService svc, CancellationToken ct) => Results.Ok(new
 {
     roles = ServiceCatalog.Roles,
-    services = ServiceCatalog.Services,
+    services = (await svc.ListKnownServicesAsync(ct)).Select(s => s.Name).ToList(),
 }))
-.WithSummary("Фиксированные константы портала: роли и сервисы (создавать нельзя)")
+.WithSummary("Роли — фиксированные константы портала (создавать нельзя); сервисы — из Keycloak: " +
+              "объединение availableServices всех организаций (новое имя вводит суперадмин в /Organizations)")
 .RequireAuthorization();
+
+app.MapGet("/api/services", async (ClaimsPrincipal user, PortalAdminService svc, CancellationToken ct) =>
+    Results.Ok(await svc.ListOrgAvailableServicesAsync(user, ct)))
+.WithSummary("availableServices СВОЕЙ организации из Keycloak: [{name, title}] — что можно назначать пользователям")
+.RequireAuthorization("OrgAdmin");
 
 app.MapGet("/api/users", async (ClaimsPrincipal user, PortalAdminService svc,
     string? search, int? first, int? max, CancellationToken ct) =>
@@ -226,7 +229,7 @@ app.MapPost("/api/organizations", async (ClaimsPrincipal user, PortalAdminServic
     var org = await svc.CreateOrganizationAsync(user, req.Alias, req.Name, req.Services, ct);
     return Results.Created($"/api/organizations/{org.Alias}", org);
 })
-.WithSummary("[суперадмин] Создать организацию (services ⊆ каталог)")
+.WithSummary("[суперадмин] Создать организацию (availableServices — имена-идентификаторы: известные Keycloak или новые)")
 .RequireAuthorization("SuperAdmin");
 
 app.MapPut("/api/organizations/{alias}", async (ClaimsPrincipal user, PortalAdminService svc,

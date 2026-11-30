@@ -54,8 +54,10 @@ public sealed record PortalOrgView(string Alias, string Name, IReadOnlyList<stri
 ///   2) роли фиксированы (user/admin/auditor) — создавать роли нельзя;
 ///   3) сервисы пользователя — подмножество availableServices его организации (иначе 400).
 ///      Набор доступных сервисов организации — мастер-данные в Keycloak (атрибут организации availableServices,
-///      значения — строки-имена сервисов, task-12); Data/services.yml даёт только названия для отображения.
-///      ServiceCatalog.Services — базовый каталог форм суперадмина (/Organizations), назначение пользователей он не ограничивает;
+///      значения — строки-имена сервисов, task-12). Локального каталога сервисов в портале нет: имена, уже
+///      известные Keycloak (объединение availableServices организаций — ListKnownServicesAsync), предлагаются
+///      суперадмину в формах /Organizations, новое имя он вводит сам; портал проверяет только формат имени
+///      (ServiceName). Data/services.yml даёт только названия для отображения;
 ///   4) группы организации именуются с префиксом `<orgAlias>-` (соглашение task-02).
 /// Сверх этого портал ничего не умеет — создание realm-ролей и элементов scope API портала не предоставляет.
 /// </summary>
@@ -270,12 +272,41 @@ public sealed class PortalAdminService
 
     /// <summary>
     /// availableServices СВОЕЙ организации из Keycloak (значения атрибута — строки-имена сервисов, task-12) с надписями
-    /// из Data/services.yml (нет записи — само имя) — источник чекбоксов сервисов на /Users (создание) и /Users/{id}.
+    /// из Data/services.yml (нет записи — само имя) — источник чекбоксов сервисов на /Users (создание) и /Users/{id}
+    /// и эндпоинта GET /api/services. Значения возвращаются как есть, в порядке атрибута.
     /// </summary>
     public async Task<IReadOnlyList<PortalServiceView>> ListOrgAvailableServicesAsync(ClaimsPrincipal admin, CancellationToken ct)
     {
         var org = await RequireAdminOrgAsync(admin, ct);
         return org.AvailableServices.Select(s => new PortalServiceView(s, _services.DisplayNameOf(s))).ToList();
+    }
+
+    // ── реестр сервисов Keycloak ──────────────────────────────────────────────
+
+    /// <summary>
+    /// Сервисы, уже известные Keycloak: объединение availableServices всех организаций (без дублей, по алфавиту)
+    /// с надписями из Data/services.yml. Локального каталога сервисов в портале нет — это единственный источник
+    /// «какие имена бывают»: чекбоксы форм суперадмина (/Organizations), GET /api/catalog, каталог в GET /api/me.
+    /// Новое имя суперадмин вводит сам (PRD FR 6: scope организации задаёт суперадминистратор).
+    /// Значения атрибута, не являющиеся именем сервиса (<see cref="ServiceName"/>), в реестр не попадают — предупреждение в лог.
+    /// </summary>
+    public async Task<IReadOnlyList<PortalServiceView>> ListKnownServicesAsync(CancellationToken ct)
+    {
+        var orgs = await _kc.ListOrganizationsAsync(ct);
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var org in orgs)
+        {
+            foreach (var value in org.AvailableServices)
+            {
+                if (ServiceName.IsValid(value))
+                    names.Add(value);
+                else
+                    _logger.LogWarning(
+                        "availableServices организации {Org}: значение не является именем сервиса ({Rule}) — в реестр сервисов не попадает: {Value}",
+                        org.Alias, ServiceName.Rule, Preview(value));
+            }
+        }
+        return names.Select(n => new PortalServiceView(n, _services.DisplayNameOf(n))).ToList();
     }
 
     /// <summary>Надпись сервиса для UI (title из Data/services.yml, иначе — имя) — например, для колонки «Сервисы» списка /Users.</summary>
@@ -356,14 +387,15 @@ public sealed class PortalAdminService
         alias = alias?.Trim().ToLowerInvariant() ?? "";
         if (!System.Text.RegularExpressions.Regex.IsMatch(alias, "^[a-z0-9][a-z0-9-]{1,30}$"))
             errors.Add("alias: 2–31 символ [a-z0-9-], начинается с цифры/буквы");
-        var known = ValidateAgainstCatalog(services, errors);
+        var available = NormalizeServiceNames(services, errors);
         if (errors.Count > 0) throw new PortalValidationException("организация не прошла валидацию", errors);
 
         if (await _kc.GetOrganizationByAliasAsync(alias, ct) is not null)
             throw new PortalValidationException($"организация {alias} уже существует");
-        await _kc.CreateOrganizationAsync(alias, name?.Trim() ?? alias, known, ct);
-        _logger.LogInformation("суперадмин {Admin} создал организацию {Alias}", admin.Identity?.Name, alias);
-        return new PortalOrgView(alias, name?.Trim() ?? alias, known);
+        await _kc.CreateOrganizationAsync(alias, name?.Trim() ?? alias, available, ct);
+        _logger.LogInformation("суперадмин {Admin} создал организацию {Alias}: services={Services}",
+            admin.Identity?.Name, alias, string.Join(",", available));
+        return new PortalOrgView(alias, name?.Trim() ?? alias, available);
     }
 
     public async Task<PortalOrgView> UpdateOrganizationAsync(ClaimsPrincipal admin, string alias,
@@ -373,12 +405,12 @@ public sealed class PortalAdminService
         var org = await _kc.GetOrganizationByAliasAsync(alias, ct)
             ?? throw new PortalNotFoundException($"организация {alias} не найдена");
         var errors = new List<string>();
-        var known = ValidateAgainstCatalog(services, errors);
+        var available = NormalizeServiceNames(services, errors);
         if (errors.Count > 0) throw new PortalValidationException("availableServices не прошёл валидацию", errors);
-        await _kc.UpdateOrganizationAsync(org.Id!, name?.Trim() is { Length: > 0 } n ? n : org.Name!, known, ct);
+        await _kc.UpdateOrganizationAsync(org.Id!, name?.Trim() is { Length: > 0 } n ? n : org.Name!, available, ct);
         _logger.LogInformation("суперадмин {Admin} обновил организацию {Alias}: services={Services}",
-            admin.Identity?.Name, alias, string.Join(",", known));
-        return new PortalOrgView(org.Alias!, name?.Trim() is { Length: > 0 } n2 ? n2 : org.Name!, known);
+            admin.Identity?.Name, alias, string.Join(",", available));
+        return new PortalOrgView(org.Alias!, name?.Trim() is { Length: > 0 } n2 ? n2 : org.Name!, available);
     }
 
     // ── приватное ──────────────────────────────────────────────────────────────
@@ -415,20 +447,33 @@ public sealed class PortalAdminService
         return result;
     }
 
-    /// <summary>Суперадмин задаёт организации сервисы из базового каталога ServiceCatalog (формы /Organizations, API /api/organizations).</summary>
-
-    private static IReadOnlyList<string> ValidateAgainstCatalog(IReadOnlyList<string> requested, List<string> errors)
+    /// <summary>
+    /// availableServices организации, сохраняемые через портал (формы /Organizations, API /api/organizations):
+    /// trim, пустые отбрасываются, дубли не повторяются (порядок сохраняется), каждое имя — по правилу
+    /// <see cref="ServiceName"/> (иначе ошибка валидации). Принадлежность «каталогу» не проверяется: реестр имён
+    /// ведёт Keycloak, и имя, которого он ещё не знал, — нормальная ситуация, а не ошибка.
+    /// </summary>
+    private static List<string> NormalizeServiceNames(IReadOnlyList<string> requested, List<string> errors)
     {
         var result = new List<string>();
-        foreach (var s in requested.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()))
+        foreach (var raw in requested)
         {
-            if (!ServiceCatalog.IsKnownService(s))
-                errors.Add($"сервис '{s}' вне фиксированного каталога: {string.Join(", ", ServiceCatalog.Services)} (создание элементов scope невозможно, PRD FR 6.6)");
-            else if (!result.Contains(s, StringComparer.Ordinal))
+            var s = raw?.Trim() ?? "";
+            if (s.Length == 0) continue;
+            if (!ServiceName.IsValid(s))
+            {
+                errors.Add($"недопустимое имя сервиса '{Preview(s)}' — {ServiceName.Rule}");
+                continue;
+            }
+            if (!result.Contains(s, StringComparer.Ordinal))
                 result.Add(s);
         }
         return result;
     }
+
+    /// <summary>Значение атрибута для лога/сообщения: не длиннее 80 символов (в атрибуте может быть что угодно).</summary>
+    private static string Preview(string value)
+        => value.Length <= 80 ? value : value[..80] + "…";
 
     /// <summary>Группы назначения: каждая должна существовать и принадлежать организации администратора.</summary>
     private async Task<List<KcGroup>> ResolveOwnOrgGroupsAsync(KcOrganization org,

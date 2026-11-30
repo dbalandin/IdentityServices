@@ -6,7 +6,7 @@ public sealed class PortalForbiddenException(string message) : Exception(message
 /// <summary>Сущность не найдена → HTTP 404.</summary>
 public sealed class PortalNotFoundException(string message) : Exception(message);
 
-/// <summary>Ошибка валидации запроса (роль/сервис вне каталога, services ⊄ availableServices, имя группы и т.п.) → HTTP 400.</summary>
+/// <summary>Ошибка валидации запроса (роль вне фиксированного набора, недопустимое имя сервиса, services ⊄ availableServices, имя группы и т.п.) → HTTP 400.</summary>
 public sealed class PortalValidationException : Exception
 {
     public IReadOnlyList<string> Details { get; }

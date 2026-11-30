@@ -139,9 +139,9 @@ public sealed class PortalUserEditPageTests : IClassFixture<PortalFactory>
     [Fact]
     public async Task Edit_Page_Service_Checkboxes_Come_From_Keycloak_With_Titles_And_Check_User_Services()
     {
-        // список — атрибут организации availableServices в Keycloak (task-12), не ServiceCatalog: someservice (вне каталога)
-        // выбирается, cadastralanalyticservice (убран из orga) отсутствует; надпись — title из Data/services.yml
-        // (cadastralservice есть в файле, cryptoservice/someservice — нет → показывается значение атрибута);
+        // список — атрибут организации availableServices в Keycloak (task-12): someservice (имя, которое знает только
+        // Keycloak) выбирается, cadastralanalyticservice (убран из orga) отсутствует; надпись — title из Data/services.yml
+        // (cadastralservice есть в файле; someservice — нет → показывается значение атрибута; файл ведёт владелец);
         // bob: cryptoservice cadastralservice — отмечены оба, но cadastralservice вне набора организации → disabled
         // bob: cryptoservice (в наборе) + cadastralservice (назначен раньше, теперь вне набора → disabled, при сохранении снимется)
         var orga = _factory.FakeAdmin.Orgs["org-orga-id"];
@@ -152,13 +152,12 @@ public sealed class PortalUserEditPageTests : IClassFixture<PortalFactory>
             var html = await browser.GetAsync($"/Users/{Bob.Id}");
 
             Assert.Equal(HttpStatusCode.OK, browser.Status);
-            Assert.Contains("availableServices организации из Keycloak: cryptoservice, someservice", html);
-            Assert.Contains("availableServices организации из Keycloak:", html);
-            Assert.Contains("class=\"checks column\"", html);                                 // список — в столбик
             // название берётся из Data/services.yml (файл ведёт владелец — ожидание из того же справочника через DI)
             var directory = _factory.Services.GetRequiredService<ServiceDirectory>();
             var cadastralTitle = directory.DisplayNameOf("cadastralservice");
             Assert.NotEqual("cadastralservice", cadastralTitle);                                 // предусловие: запись есть в yaml
+            Assert.Contains($"availableServices организации из Keycloak: {directory.DisplayNameOf("cryptoservice")}, someservice", html);
+            Assert.Contains("class=\"checks column\"", html);                                 // список — в столбик
             Assert.Contains($"/> {cadastralTitle} <span class=\"muted\">(cadastralservice)</span>", html); // title + имя
             Assert.Contains("value=\"someservice\" /> someservice</label>", html);            // нет записи в yaml — значение атрибута
             Assert.NotNull(FormSession.Input(html, "SelectedServices", "someservice"));         // из Keycloak, вне каталога

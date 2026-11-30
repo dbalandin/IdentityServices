@@ -14,11 +14,12 @@ org-изоляция — в логике портала (`PortalAdminService` �
 | API `/api/*` | Bearer-JWT realm `rulink` (подпись + `iss`; `Audience` пуст — `aud` не проверяется, контракт §3). Запрос с заголовком `Authorization: Bearer` на любом маршруте тоже аутентифицируется JWT: невалидный токен — 401 вместо редиректа на логин |
 | Admin REST | сервис-аккаунт того же клиента `portal` (client_credentials; `AdminTokenProvider` кэширует токен, учётные данные — `Identity:ClientId/ClientSecret`); адрес Admin REST — `Portal:KeycloakBaseUrl`. Список организаций запрашивается с `briefRepresentation=false` (по умолчанию KC 26 отдаёт его **без** `attributes`), а если атрибутов всё равно нет — дочитывается `GET /organizations/{id}` |
 | Инварианты | `PortalAdminService`: org-изоляция (403), `services ⊆ availableServices` организации — набор из Keycloak (400), фиксированные роли, префикс групп `<org>-` |
-| availableServices | мастер-данные о доступных организации сервисах — **Keycloak**: атрибут организации `availableServices`, значения — строки-имена сервисов (task-12). Оттуда берутся чекбоксы «Сервисы» на `/Users` и `/Users/{id}`. Надписи — `ServiceDirectory` из `Data/services.yml` (см. ниже): нет записи — показывается само значение атрибута. `ServiceCatalog.Services` — лишь базовый каталог для форм суперадмина, назначение пользователей он не ограничивает |
-| Страницы UI | `/` обзор · `/Users` список (колонка «Сервисы» — с названиями) + создание (в строке кнопка «редактировать»; чекбоксы «Сервисы» — availableServices организации из Keycloak, в столбик) · `/Users/{id}` карточка пользователя: имя/фамилия, активность, роль, группы, сервисы (заменяются целиком; чекбоксы — из Keycloak, назначенные пользователю отмечены, вне набора организации — disabled и при сохранении снимаются), установка пароля (`Pages/Users/Edit.cshtml`; те же `PortalAdminService`, что и `PUT /api/users/{id}`, ошибки валидации — в форме, чужая организация → 403) · `/Groups` · `/Organizations` (суперадмин) |
+| availableServices | мастер-данные о доступных организации сервисах — **Keycloak**: атрибут организации `availableServices`, значения — строки-имена сервисов (task-12). Оттуда берутся чекбоксы «Сервисы» на `/Users` и `/Users/{id}` и `GET /api/services`. Надписи — `ServiceDirectory` из `Data/services.yml` (см. ниже): нет записи — показывается само значение атрибута. **Локального каталога сервисов в портале нет**: формы суперадмина (`/Organizations`) и `GET /api/catalog` берут реестр имён, уже известных Keycloak (объединение `availableServices` всех организаций), новое имя суперадмин вводит сам; портал проверяет только формат имени (`ServiceName`: 1–64 символа, латиница/цифры/`.`, `_`, `-`, без пробелов — атрибут `services` и клейм идут через пробел) |
+| Страницы UI | `/` обзор · `/Users` список (колонка «Сервисы» — с названиями) + создание (в строке кнопка «редактировать»; чекбоксы «Сервисы» — availableServices организации из Keycloak, в столбик) · `/Users/{id}` карточка пользователя: имя/фамилия, активность, роль, группы, сервисы (заменяются целиком; чекбоксы — из Keycloak, назначенные пользователю отмечены, вне набора организации — disabled и при сохранении снимаются), установка пароля (`Pages/Users/Edit.cshtml`; те же `PortalAdminService`, что и `PUT /api/users/{id}`, ошибки валидации — в форме, чужая организация → 403) · `/Groups` · `/Organizations` (суперадмин: таблица организаций с `availableServices` из Keycloak; создание — чекбоксы реестра известных Keycloak имён + поле «Новые сервисы»; изменение набора — выбрать организацию → форма с отмеченным текущим набором, замена целиком) |
 
 Запреты (PRD FR 6): портал **не позволяет** создавать realm-роли (только `user`/`admin`/`auditor`)
-и элементы scope — формы суперадмина предлагают базовый каталог `ServiceCatalog`. Какие сервисы доступны
+Элементы scope (сервисы) организации задаёт суперадмин: формы `/Organizations` предлагают имена, уже известные
+Keycloak, и принимают новые (локального каталога в портале нет). Какие сервисы доступны
 конкретной организации, решает Keycloak (атрибут `availableServices`; task-12). Суперадмин — аутентифицированный
 пользователь **вне организаций** (клейм `organization` отсутствует; seeded `root@rulink.example`).
 
@@ -96,13 +97,14 @@ services:
 
 | Endpoint | Кто | Что |
 |---|---|---|
-| `GET /api/me`, `GET /api/catalog` | любой аутентифицированный | клеймы / фиксированные роли и базовый каталог сервисов (доступные организации сервисы — атрибут `availableServices` в Keycloak) |
+| `GET /api/me`, `GET /api/catalog` | любой аутентифицированный | клеймы; `catalog.roles` / `roles` — фиксированные роли портала, `catalog.services` / `services` — реестр имён из Keycloak (объединение `availableServices` всех организаций) |
+| `GET /api/services` | admin своей org | availableServices СВОЕЙ организации из Keycloak: `[{name, title}]` — что можно назначать пользователям (тот же источник, что чекбоксы `/Users`) |
 | `GET /api/users?search=` | admin своей org | пользователи своей организации |
 | `GET/PUT/DELETE /api/users/{id}` | admin своей org | пользователь своей org (чужая → 403) |
 | `POST /api/users` | admin своей org | создать: email, firstName/lastName, role, groups[], services[], password (temporary) |
 | `POST /api/users/{id}/password` | admin своей org | смена/сброс: `{password, temporary}` (temporary → required action UPDATE_PASSWORD) |
 | `GET/POST/DELETE /api/groups[/{id}]` | admin своей org | группы своей org; имя создаётся с префиксом `<org>-` |
-| `GET/POST /api/organizations`, `PUT /api/organizations/{alias}` | суперадмин | организации и `availableServices` |
+| `GET/POST /api/organizations`, `PUT /api/organizations/{alias}` | суперадмин | организации и `availableServices` (имена — уже известные Keycloak или новые; недопустимое имя → 400) |
 
 Ошибки: 400 (валидация, `details[]`), 403 (org-изоляция / нет роли), 404, 502 (Keycloak недоступен).
 
@@ -124,12 +126,14 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:10030/api/users/<dave-
 ## Тесты
 
 ```bash
-dotnet test src/portal/tests/Portal.Tests     # 53/53 — без Keycloak (мок IdP + мок Admin REST)
+dotnet test src/portal/tests/Portal.Tests     # 64/64 — без Keycloak (мок IdP + мок Admin REST)
 ```
 
-- `PortalApiTests` (23): орг-изоляция, валидации, суперадмин, анонимный `/api` → 401, UI-challenge → редирект на IdP;
+- `PortalApiTests` (27): орг-изоляция, валидации, суперадмин, анонимный `/api` → 401, UI-challenge → редирект на IdP;
   availableServices читаются из атрибутов организации Keycloak (список — с `briefRepresentation=false`, fallback —
-  `GET /organizations/{id}`), сервис из Keycloak вне `ServiceCatalog` назначается.
+  `GET /organizations/{id}`), сервис, известный только Keycloak, назначается; `GET /api/services` — availableServices своей
+  организации; `/api/catalog` и `/api/me` — реестр имён из Keycloak (объединение availableServices; значение атрибута,
+  не являющееся именем, в реестр не попадает); суперадмин задаёт новое имя (после создания оно в реестре), недопустимое имя → 400.
 - `PortalAuthTests` (9) — то, что даёт библиотека: настоящий OIDC-вход (code flow через мок-Keycloak:
   обмен кода с секретом клиента и PKCE, клеймы контракта из access-токена → политика OrgAdmin в UI),
   выход `/Account/Logout` (редирект на `end_session_endpoint`, удаление cookie), заголовок Bearer
@@ -146,6 +150,13 @@ dotnet test src/portal/tests/Portal.Tests     # 53/53 — без Keycloak (мо�
   Общий помощник `FormSession` (cookie-сессия OIDC + antiforgery + TempData) — и для страницы `/Users/{id}`.
 - `ServiceDirectoryTests` (7) — разбор `Data/services.yml` (BOM/CRLF, список `имя: {title,url,description}`),
   fallback на имя без записи/при отсутствии файла/при битом YAML, дубли; настоящий файл — через DI тест-хоста.
+- `PortalOrganizationsPageTests` (5) — `/Organizations` после настоящего OIDC-логина суперадмина: таблица и чекбоксы —
+  из Keycloak (новое имя у организации появляется чекбоксом); создание организации — отмеченные имена реестра + новые
+  из текстового поля (после создания новое имя уже в реестре); изменение набора в два шага (`?alias=` → форма
+  с отмеченным текущим набором, замена целиком); подделанный чекбокс с недопустимым именем → красная плашка,
+  ничего не создано; админ организации → 403.
+- `PortalIndexPageTests` (2) — обзорная `/`: админ организации видит availableServices своей организации, суперадмин —
+  реестр всех известных Keycloak имён; роли — по-прежнему константы портала.
 
 
 Интеграционные тесты против живого Keycloak + портала — `tests/Identity.IntegrationTests` (task-08).

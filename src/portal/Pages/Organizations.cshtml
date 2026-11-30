@@ -5,8 +5,10 @@
 }
 
 <h1>Организации (суперадмин)</h1>
-<p class="muted">availableServices задаёт, какие сервисы доступно назначать пользователям организации
-   (PRD FR 6.6). Элементы scope фиксированы каталогом: <code>@string.Join("</code>, <code>", ServiceCatalog.Services)</code>.</p>
+<p class="muted">availableServices организации — сервисы, которые её администраторы могут назначать пользователям
+   (PRD FR 6.6). Мастер-данные — Keycloak: у каждой организации это её атрибут <code>availableServices</code>.
+   Локального каталога сервисов в портале нет — формы предлагают имена, уже известные Keycloak (@Model.KnownServices.Count шт.),
+   новое имя вводится в поле «Новые сервисы».</p>
 
 <table>
     <thead><tr><th>Alias</th><th>Название</th><th>availableServices</th></tr></thead>
@@ -16,8 +18,20 @@
             <tr>
                 <td>@o.Alias</td>
                 <td>@o.Name</td>
-                <td>@string.Join(", ", o.AvailableServices)</td>
+                <td>
+                    @* атрибут организации из Keycloak; надпись — title из Data/services.yml, рядом имя, если отличается *@
+                    @foreach (var s in o.AvailableServices)
+                    {
+                        var title = Model.ServiceTitle(s);
+                        <div>@title@(title == s ? "" : $" <span class=\"muted\">({s})</span>")</div>
+                    }
+                    @(o.AvailableServices.Count == 0 ? "—" : "")
+                </td>
             </tr>
+        }
+        @if (Model.Orgs.Count == 0)
+        {
+            <tr><td colspan="3" class="muted">организаций нет</td></tr>
         }
     </tbody>
 </table>
@@ -29,34 +43,60 @@
         <input type="text" asp-for="Alias" required pattern="[a-z0-9][a-z0-9-]{1,30}" />
         <label asp-for="Name">Название</label>
         <input type="text" asp-for="Name" required />
-        <label>availableServices</label>
-        <div class="checks">
-            @foreach (var s in ServiceCatalog.Services)
+        <label>availableServices — сервисы, известные Keycloak</label>
+        <div class="checks column">
+            @* реестр имён из Keycloak (объединение availableServices организаций); новое имя — в поле ниже *@
+            @foreach (var s in Model.KnownServices)
             {
-                <label><input type="checkbox" name="CreateServices" value="@s" checked /> @s</label>
+                <label><input type="checkbox" name="CreateServices" value="@s.Name" checked /> @s.Title@(s.Title == s.Name ? "" : $" <span class=\"muted\">({s.Name})</span>")</label>
+            }
+            @if (Model.KnownServices.Count == 0)
+            {
+                <span class="muted">в Keycloak ещё нет ни одного сервиса — задайте имена ниже</span>
             }
         </div>
+        <label asp-for="CreateNewServices">Новые сервисы (имена через запятую или пробел — добавляются в availableServices)</label>
+        <input type="text" asp-for="CreateNewServices" placeholder="new-service, other.service" />
+        <p class="muted">Имя сервиса — идентификатор: @ServiceName.Rule.</p>
         <button type="submit">Создать</button>
     </form>
 </div>
 
 <h2>Изменить availableServices</h2>
 <div class="card">
-    <form method="post" asp-page-handler="Update">
-        <label asp-for="UpdateAlias">Alias организации</label>
-        <select asp-for="UpdateAlias">
+    @* шаг 1 (GET, без скриптов): выбрать организацию — страница открывается с формой её текущего набора *@
+    <form method="get">
+        <label for="org-alias">Организация</label>
+        <select id="org-alias" name="alias">
             @foreach (var o in Model.Orgs)
             {
-                <option value="@o.Alias">@o.Alias</option>
+                <option value="@o.Alias" selected="@(Model.SelectedOrg?.Alias == o.Alias)">@o.Alias — @o.Name</option>
             }
         </select>
-        <label>availableServices (заменяются целиком)</label>
-        <div class="checks">
-            @foreach (var s in ServiceCatalog.Services)
-            {
-                <label><input type="checkbox" name="UpdateServices" value="@s" /> @s</label>
-            }
-        </div>
-        <button type="submit">Сохранить</button>
+        <button type="submit">Открыть</button>
     </form>
 </div>
+@if (Model.SelectedOrg is not null)
+{
+    <div class="card">
+        @* шаг 2: набор заменяется целиком — текущий набор отмечен *@
+        <form method="post" asp-page-handler="Update">
+            <input type="hidden" asp-for="UpdateAlias" />
+            <p>Организация <b>@Model.SelectedOrg.Alias</b>: availableServices заменяются целиком.</p>
+            <div class="checks column">
+                @foreach (var s in Model.UpdateOptions)
+                {
+                    <label><input type="checkbox" name="UpdateServices" value="@s.Name" checked="@s.Checked" /> @s.Title@(s.Title == s.Name ? "" : $" <span class=\"muted\">({s.Name})</span>")</label>
+                }
+                @if (Model.UpdateOptions.Count == 0)
+                {
+                    <span class="muted">сервисов нет</span>
+                }
+            </div>
+            <label asp-for="UpdateNewServices">Новые сервисы (имена через запятую или пробел)</label>
+            <input type="text" asp-for="UpdateNewServices" placeholder="new-service, other.service" />
+            <p class="muted">Имя сервиса — идентификатор: @ServiceName.Rule.</p>
+            <button type="submit">Сохранить</button>
+        </form>
+    </div>
+}

@@ -47,5 +47,5 @@ dotnet test tests/Identity.IntegrationTests
   seeded-пользователи не страдают; временные пользователи (`it-*`, `lock-*`) удаляются/остаются
   заблокированными — безвредно для повторных прогонов (email с таймстампом).
 - Юнит/интеграционные тесты без живого окружения: `examples/demo-api/tests/DemoApi.Tests` (21),
-  `examples/demopage/tests/Demopage.Tests` (19) и `src/portal/tests/Portal.Tests` (53) —
+  `examples/demopage/tests/Demopage.Tests` (19) и `src/portal/tests/Portal.Tests` (64) —
   мок-authority/мок IdP + мок demo-api/мок Admin REST.
