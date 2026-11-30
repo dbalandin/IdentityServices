@@ -20,8 +20,9 @@ org-изоляция — в логике портала (`PortalAdminService` �
 Запреты (PRD FR 6): портал **не позволяет** создавать realm-роли (только `user`/`admin`/`auditor`)
 Элементы scope (сервисы) организации задаёт суперадмин: формы `/Organizations` предлагают имена, уже известные
 Keycloak, и принимают новые (локального каталога в портале нет). Какие сервисы доступны
-конкретной организации, решает Keycloak (атрибут `availableServices`; task-12). Суперадмин — аутентифицированный
-пользователь **вне организаций** (клейм `organization` отсутствует; seeded `root@rulink.example`).
+конкретной организации, решает Keycloak (атрибут `availableServices`; task-12). Суперадмин — пользователь с явной realm-ролью
+**`superadmin`** (создаёт `realm-bootstrap.sh` — seeded `root@rulink.example`; порталом не назначается). До 01.12.2026
+суперадмином считался любой аутентифицированный без клейма `organization` — fail-open (аудит безопасности, H2).
 
 ## Запуск (dev)
 
@@ -38,6 +39,9 @@ dotnet run --urls http://127.0.0.1:10030
   после выхода `/signout-callback-oidc`)
 - Вход: админ организации — `alice@orga.example.com` (orga) / `dave@orgb.example.com` (orgb);
   суперадмин — `root@rulink.example` (пароли — `INIT_DEMO_PASSWORD` из `.env`)
+- После обновления на версию с аудита 01.12.2026 выполните `deploy/init-realm.sh` ещё раз (идемпотентно): скрипт
+  создаёт роль `superadmin` (без неё `root` — обычный пользователь), audience mapper `portal-audience` (без него
+  `/api/*` отвечает 401 — `Identity:Audience=portal`) и, при `PORTAL_DIRECT_GRANTS=true`, password grant клиента portal
 - Выход — «Выход» в шапке (`POST /Account/Logout`)
 
 ### Конфигурация
@@ -51,10 +55,32 @@ dotnet run --urls http://127.0.0.1:10030
 | `ClientId` | `portal` | confidential-клиент: OIDC-логин и client_credentials сервис-аккаунта |
 | `ClientSecret` | только env | `IDENTITY__CLIENTSECRET`; если не задан — `PORTAL_CLIENT_SECRET` (та же переменная `.env`, которой init-скрипт создаёт клиента). Без секрета портал не стартует |
 | `SaveTokens` | `false` | access/refresh-токены в cookie не сохраняются (порталу не нужны; cookie меньше; при выходе клиент передаётся в Keycloak как `client_id`) |
+| `Audience` | `portal` | строгая проверка `aud` access-токенов `/api/*`: принимаются только токены, выпущенные клиенту `portal` (audience mapper `portal-audience` на клиенте — `realm-bootstrap.sh`). Токены `demo-api`/других клиентов → 401 (аудит 01.12.2026, M1) |
+| `CookieLifetime` | `02:00:00` | срок cookie-сессии (sliding; было 8 ч по умолчанию библиотеки) — аудит M4 |
 
-Прочие ключи (`ApiPathPrefixes`, `CookieName`, `CookieLifetime`, `LogoutPath`…) — значения по умолчанию
-библиотеки (см. её README). Настройки вне аутентификации — секция `Portal`: `Realm` (`rulink`),
-`KeycloakBaseUrl` (адрес Admin REST; env `Portal__*`).
+Прочие ключи (`ApiPathPrefixes`, `CookieName`, `LogoutPath`…) — значения по умолчанию
+библиотеки (см. её README). Настройки вне аутентификации — секция `Portal` (env `Portal__*`): `Realm` (`rulink`),
+`KeycloakBaseUrl` (адрес Admin REST), `SessionCheckInterval` (`00:10:00`; `Timeout.InfiniteTimeSpan` = выключено) —
+как часто cookie-сессия сверяется с Keycloak (`SessionValidator`: пользователь существует и `enabled`, состоит в организации
+из клейма, прикладные роли не менялись; иначе сессия завершается; недоступность Admin REST сессию не рвёт),
+`AdminClientId`/`AdminClientSecret` — отдельный сервис-клиент для Admin REST (M5; пусто — клиент OIDC-логина `portal`;
+секрет только из env `PORTAL__ADMINCLIENTSECRET` / `PORTAL_ADMIN_CLIENT_SECRET`, без секрета портал не стартует).
+
+Cookie сессии: `Secure` всегда (`SecurePolicy.Always`), `HttpOnly`, `SameSite=Lax`, непостоянная (закрывается с браузером;
+срок — в тикете). Выход `/Account/Logout` — только POST с antiforgery-токеном формы (GET → 405, POST без токена → 400).
+
+### Безопасность (аудит 01.12.2026 — `docs/portal.security.md`)
+
+| Что | Как |
+|---|---|
+| SuperAdmin | fail-closed: роль `superadmin` + не сервис-аккаунт (`preferred_username` не `service-account-*`); пользователь без клейма `organization` суперадмином не является |
+| создание пользователя | членство в организации — сразу после `CreateUserAsync`; сбой на любом следующем шаге → пользователь удаляется (компенсация), «полусозданных» без организации не остаётся |
+| группы | имя: 1–100 символов, буквы (латиница/кириллица), цифры, `.`, `_`, `-` (`GroupName`); подтверждение удаления — `data-*` + внешний JS, не JS в `onsubmit` |
+| организации | alias не может быть префиксом (через `-`) существующего alias'а и наоборот (`orga` / `orga-x` — коллизия групп по префиксу) |
+| статические файлы | `wwwroot/css/portal.css`, `wwwroot/js/portal.js` (`UseStaticFiles`), без инлайн `<style>/<script>` → в nginx CSP `default-src 'self'` + HSTS (`deploy/idp-portal/nginx/idp-portal.site`) |
+| `/signin-oidc` | некорректный/устаревший ответ IdP → 400 с пояснением (не 500 + ERROR в логе) |
+| логи | e-mail в лог не пишется — id (`sub`) пользователя и администратора |
+| `/api/catalog` | только админ организации / суперадмин; `catalog.services` в `/api/me` — реестр суперадмину, своя организация — админу, пусто — остальным |
 
 Неверный секрет (в отличие от отсутствующего) на старте не виден: портал запускается, но первый же логин
 падает с 500 — `OpenIdConnectProtocolException: invalid_request, Authentication failed` (так Keycloak 26
@@ -69,7 +95,7 @@ dotnet run --urls http://127.0.0.1:10030
 В контейнере важно: `/opt` монтируется с рабочей папки сервиса (`resources/nlog.config`);
 при наличии `resources/appsettings.json` приложение читает **только** его + env (сброс источников
 в `WebAppServicesExtensions.AddCustomConfiguration`); ключи DataProtection — на volume
-(`OTECHSERVICE__PERSISTENTKEY=/opt/data-protection-keys`), контейнер работает от uid 1000.
+(`OTECHSERVICE__PERSISTENTKEY=/opt/data-protection-keys`, права каталога 700 — аудит L5), контейнер работает от uid 1654.
 
 ### Справочник сервисов `Data/services.yml`
 
@@ -119,21 +145,24 @@ services:
 
 | Endpoint | Кто | Что |
 |---|---|---|
-| `GET /api/me`, `GET /api/catalog` | любой аутентифицированный | клеймы; `catalog.roles` / `roles` — фиксированные роли портала, `catalog.services` / `services` — реестр имён из Keycloak (объединение `availableServices` всех организаций) |
+| `GET /api/me` | любой аутентифицированный | клеймы; `catalog.roles` — фиксированные роли портала, `catalog.services` — что пользователь видит в UI: реестр имён из Keycloak (объединение `availableServices`) — суперадмину, availableServices своей организации — админу, `[]` — остальным |
+| `GET /api/catalog` | admin своей org / суперадмин | `roles` — фиксированные роли портала, `services` — реестр имён из Keycloak (объединение `availableServices` всех организаций); обычный пользователь → 403 |
 | `GET /api/services` | admin своей org | availableServices СВОЕЙ организации из Keycloak: `[{name, title}]` — что можно назначать пользователям (тот же источник, что чекбоксы `/Users`) |
 | `GET /api/users?search=` | admin своей org | пользователи своей организации |
 | `GET/PUT/DELETE /api/users/{id}` | admin своей org | пользователь своей org (чужая → 403) |
 | `POST /api/users` | admin своей org | создать: email, firstName/lastName, role, groups[], services[], password, `temporaryPassword` (сменить при первом входе), `passwordChangeDisabled` (признак «запретить смену пароля»; вместе с `temporaryPassword` → 400). Пользователь получает личную группу `<org>-<username>_<domain>` |
 | `POST /api/users/{id}/password` | admin своей org | смена/сброс: `{password, temporary}` (temporary → required action UPDATE_PASSWORD) |
-| `GET/POST/DELETE /api/groups[/{id}]` | admin своей org | группы своей org; имя создаётся с префиксом `<org>-` |
-| `GET/POST /api/organizations`, `PUT /api/organizations/{alias}` | суперадмин | организации и `availableServices` (имена — уже известные Keycloak или новые; недопустимое имя → 400) |
+| `GET/POST/DELETE /api/groups[/{id}]` | admin своей org | группы своей org; имя создаётся с префиксом `<org>-`; допустимые символы имени — буквы (латиница/кириллица), цифры, `.`, `_`, `-` (иначе 400) |
+| `GET/POST /api/organizations`, `PUT /api/organizations/{alias}` | суперадмин (роль `superadmin`) | организации и `availableServices` (имена — уже известные Keycloak или новые; недопустимое имя → 400); alias — префиксная коллизия с существующим (`orga` / `orga-x`) → 400 |
 
 Ошибки: 400 (валидация, `details[]`), 403 (org-изоляция / нет роли), 404, 502 (Keycloak недоступен).
 
 ```bash
-# токен администратора (password grant, dev-only — direct access grants включены для тестов)
+# токен администратора для API портала — только с aud=portal (Identity:Audience): клиент portal (confidential).
+# dev-only: password grant клиента portal включается PORTAL_DIRECT_GRANTS=true (.envexample) + init-realm.sh;
+# токен demo-api (aud=demo-api) портал отклоняет (401)
 TOKEN=$(curl -s http://127.0.0.1:10020/realms/rulink/protocol/openid-connect/token \
-  -d grant_type=password -d client_id=demo-api \
+  -d grant_type=password -d client_id=portal -d client_secret="$PORTAL_CLIENT_SECRET" \
   -d username=alice@orga.example.com -d password="$INIT_DEMO_PASSWORD" | jq -r .access_token)
 
 curl -s http://127.0.0.1:10030/api/users -H "Authorization: Bearer $TOKEN" | jq .
@@ -148,20 +177,32 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:10030/api/users/<dave-
 ## Тесты
 
 ```bash
-dotnet test src/portal/tests/Portal.Tests     # 69/69 — без Keycloak (мок IdP + мок Admin REST)
+dotnet test src/portal/tests/Portal.Tests     # 89/89 — без Keycloak (мок IdP + мок Admin REST)
 ```
 
-- `PortalApiTests` (29): орг-изоляция, валидации, суперадмин, анонимный `/api` → 401, UI-challenge → редирект на IdP;
+- `PortalApiTests` (41): орг-изоляция, валидации, суперадмин, анонимный `/api` → 401, UI-challenge → редирект на IdP;
   availableServices читаются из атрибутов организации Keycloak (список — с `briefRepresentation=false`, fallback —
   `GET /organizations/{id}`), сервис, известный только Keycloak, назначается; `GET /api/services` — availableServices своей
   организации; `/api/catalog` и `/api/me` — реестр имён из Keycloak (объединение availableServices; значение атрибута,
   не являющееся именем, в реестр не попадает); суперадмин задаёт новое имя (после создания оно в реестре), недопустимое имя → 400;
   личная группа `<org>-<username>_<domain>` создаётся по email и переиспользуется при пересоздании (префикс организации
-  не даёт пересечься с другой), флаги пароля `temporaryPassword`/`passwordChangeDisabled` вместе → 400.
-- `PortalAuthTests` (9) — то, что даёт библиотека: настоящий OIDC-вход (code flow через мок-Keycloak:
+  не даёт пересечься с другой), флаги пароля `temporaryPassword`/`passwordChangeDisabled` вместе → 400;
+  аудит безопасности 01.12.2026: токен другой аудитории (`demo-api`) → 401; пользователь без клейма `organization` и без роли
+  `superadmin`, токен `service-account-*` → 403 на `/api/organizations`; роль `superadmin` через портал не назначается (400);
+  при сбое шага после создания пользователя он удаляется (компенсация); имя группы вне правила → 400 (кириллица допустима);
+  alias организации с префиксной коллизией → 400; `/api/catalog` обычному пользователю → 403, `catalog.services` в `/api/me`
+  по роли; отдельный сервис-клиент Admin REST (`Portal:AdminClientId/Secret`) используется для `client_credentials`.
+- `PortalAuthTests` (11) — то, что даёт библиотека: настоящий OIDC-вход (code flow через мок-Keycloak:
   обмен кода с секретом клиента и PKCE, клеймы контракта из access-токена → политика OrgAdmin в UI),
-  выход `/Account/Logout` (редирект на `end_session_endpoint`, удаление cookie), заголовок Bearer
-  вне `/api` → 401 вместо редиректа, старт без секрета клиента.
+  суперадмин — роль `superadmin` (без неё пользователь без организации → 403 на `/Organizations`),
+  выход `/Account/Logout` — только POST с antiforgery-токеном (GET → 405, POST без токена → 400; редирект на
+  `end_session_endpoint`, удаление cookie), подделанный `/signin-oidc` → 400 (не 500), заголовок Bearer
+  вне `/api` → 401 вместо редиректа, старт без секрета клиента, макет без инлайн `<script>/<style>` (статические
+  `portal.css`/`portal.js`).
+- `PortalSessionTests` (6) — cookie-сессия (аудит M4): отключение пользователя в Keycloak, исключение из организации,
+  снятие роли admin → сессия завершается на следующем запросе (redирект на логин, cookie удалена); недоступность
+  Admin REST сессию не рвёт; cookie `Secure; HttpOnly; SameSite=Lax`, срок тикета 2 ч; в пределах интервала
+  `SessionCheckInterval` повторная проверка не выполняется.
 - `PortalUserEditPageTests` (10) — страница `/Users/{id}` после настоящего OIDC-входа: кнопка в списке,
   данные пользователя в форме, «Сохранить» (профиль/роль/группы/сервисы; PRG + баннер TempData), ошибка
   валидации без частичных изменений, antiforgery (POST без токена → 400), установка пароля,

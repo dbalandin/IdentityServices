@@ -21,7 +21,8 @@ public sealed class PortalOrganizationsPageTests : IClassFixture<PortalFactory>
     public PortalOrganizationsPageTests(PortalFactory factory) => _factory = factory;
 
     private Task<FormSession> SignInSuperAdminAsync()
-        => FormSession.SignInAsync(_factory, Root, null, ["user"], [], sub: "sub-root-orgs");
+        // суперадмин — роль superadmin (аудит 01.12.2026 H2); sub = id root в фейке: сессия сверяется с Keycloak (M4)
+        => FormSession.SignInAsync(_factory, Root, null, ["user", "superadmin"], [], sub: FakeKeycloakAdmin.RootId);
 
     private ServiceDirectory Directory => _factory.Services.GetRequiredService<ServiceDirectory>();
 
@@ -170,9 +171,9 @@ public sealed class PortalOrganizationsPageTests : IClassFixture<PortalFactory>
     [Fact]
     public async Task Org_Admin_Is_Forbidden_On_Organizations_Page()
     {
-        // организации — только суперадмин (пользователь вне организаций)
+        // организации — только суперадмин (роль superadmin; админ организации без неё — 403)
         var browser = await FormSession.SignInAsync(_factory, Alice, "orga", ["user", "admin"], ["orga-managers"],
-            sub: "sub-alice-orgs");
+            sub: _factory.FakeAdmin.User(Alice).Id);
         await browser.GetAsync("/Organizations");
         Assert.Equal(HttpStatusCode.Forbidden, browser.Status);
     }

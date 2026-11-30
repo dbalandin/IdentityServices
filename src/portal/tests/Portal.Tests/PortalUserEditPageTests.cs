@@ -297,8 +297,8 @@ public sealed class PortalUserEditPageTests : IClassFixture<PortalFactory>
     [Fact]
     public async Task Super_Admin_Session_Is_Forbidden_On_Edit_Page()
     {
-        // суперадмин (пользователь вне организаций) пользователями не управляет — та же политика OrgAdmin, что у /Users
-        var browser = await FormSession.SignInAsync(_factory, "root@rulink.example", null, ["user"], [], sub: "sub-root");
+        // суперадмин — роль superadmin (аудит 01.12.2026 H2); sub = id root в фейке (сессия сверяется с Keycloak)
+        var browser = await FormSession.SignInAsync(_factory, "root@rulink.example", null, ["user", "superadmin"], [], sub: FakeKeycloakAdmin.RootId);
 
         var html = await browser.GetAsync($"/Users/{Bob.Id}");
 

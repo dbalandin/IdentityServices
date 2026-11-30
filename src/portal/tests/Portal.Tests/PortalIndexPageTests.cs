@@ -29,7 +29,7 @@ public sealed class PortalIndexPageTests : IClassFixture<PortalFactory>
         try
         {
             var browser = await FormSession.SignInAsync(_factory, Alice, "orga", ["user", "admin"], ["orga-managers"],
-                sub: "sub-alice-index");
+                sub: _factory.FakeAdmin.User(Alice).Id); // sub = id в фейке: сессия сверяется с Keycloak (аудит M4)
             var html = await browser.GetAsync("/");
 
             Assert.Equal(HttpStatusCode.OK, browser.Status);
@@ -56,7 +56,8 @@ public sealed class PortalIndexPageTests : IClassFixture<PortalFactory>
         _factory.FakeAdmin.Orgs["org-orgb-id"] = orgb with { Services = [.. orgb.Services, "partnerservice"] };
         try
         {
-            var browser = await FormSession.SignInAsync(_factory, Root, null, ["user"], [], sub: "sub-root-index");
+            // суперадмин — роль superadmin (аудит 01.12.2026 H2), sub = id root в фейке
+            var browser = await FormSession.SignInAsync(_factory, Root, null, ["user", "superadmin"], [], sub: FakeKeycloakAdmin.RootId);
             var html = await browser.GetAsync("/");
 
             Assert.Equal(HttpStatusCode.OK, browser.Status);

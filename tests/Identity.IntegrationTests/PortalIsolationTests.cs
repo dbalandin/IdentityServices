@@ -21,11 +21,29 @@ public sealed class PortalIsolationTests : IClassFixture<OidcClient>
     private async Task<HttpClient> PortalClientForAsync(string seedKey)
     {
         var seed = SeedUser.All[seedKey];
-        var token = await _oidc.PasswordGrantAsync(seed.Email, TestEnv.DemoPassword!);
-        Assert.True(token.HasToken, $"{seedKey}: логин не удался ({token.Error})");
+        Assert.True(TestEnv.PortalClientSecret is not null,
+            "PORTAL_CLIENT_SECRET не задан: /api/* портала принимает только токены с aud=portal (аудит 01.12.2026 M1), " +
+            "токен выпускается клиенту portal (dev: PORTAL_DIRECT_GRANTS=true в .env + init-realm.sh)");
+        var token = await _oidc.PasswordGrantAsync(seed.Email, TestEnv.DemoPassword!, clientId: "portal",
+            clientSecret: TestEnv.PortalClientSecret);
+        Assert.True(token.HasToken, $"{seedKey}: логин не удался ({token.Error}: {token.ErrorDescription})");
         var client = new HttpClient { BaseAddress = new Uri(TestEnv.PortalBase) };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.AccessToken);
         return client;
+    }
+
+    [LivePortalFact]
+    public async Task Token_Of_Another_Client_Is_Rejected_By_Portal_Api()
+    {
+        // аудит безопасности 01.12.2026 M1: Identity:Audience=portal — токен demo-api (aud=demo-api, как у ресурс-серверов)
+        // портал не принимает, даже если подпись и iss корректны
+        Assert.NotNull(TestEnv.DemoPassword);
+        var token = await _oidc.PasswordGrantAsync(SeedUser.All["alice"].Email, TestEnv.DemoPassword!); // demo-api
+        Assert.True(token.HasToken, token.Error);
+        using var client = new HttpClient { BaseAddress = new Uri(TestEnv.PortalBase) };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.AccessToken);
+        using var resp = await client.GetAsync("/api/me");
+        Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
     }
 
     [LivePortalFact]

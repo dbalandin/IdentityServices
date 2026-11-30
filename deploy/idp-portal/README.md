@@ -89,6 +89,22 @@ sudo /opt/services/z-config/update-compose.sh    # перезапустить co
    тем же значением клиента обновляет). Неверный секрет: портал стартует, но первый логин падает
    с 500 (PAR 401 «Authentication failed»).
 3. Права сервис-аккаунта `portal` (realm-management: users/orgs) выдаёт realm-bootstrap.
+4. **Обновление с аудита безопасности 01.12.2026 — порядок**: сначала обновлённый `keycloak-rulink/init/realm-bootstrap.sh`
+   на стенде (`z-config/keycloak-rulink/init`, `/opt/services/keycloak-rulink/init` — с LF) и его повторный запуск
+   (`sudo docker exec keycloak-rulink bash /keycloak-init/realm-bootstrap.sh`, контейнер healthy), **затем** новый образ
+   портала. Скрипт создаёт realm-роль `superadmin` (без неё `root` — обычный пользователь, `/Organizations` → 403)
+   и audience mapper `portal-audience` на клиенте `portal` (без него `/api/*` нового образа отвечает 401 —
+   `Identity:Audience=portal`). `PORTAL_DIRECT_GRANTS` на стенде не задавать (password grant клиента portal — dev-only).
+5. **Ключи DataProtection** — `12-`/`update-` скрипты ставят на `/opt/services/idp-portal/data-protection-keys` права `700`
+   (было `chmod -R 755` — ключи читались всеми пользователями хоста, аудит L5); для уже развёрнутого стенда один раз:
+   `sudo chmod 700 /opt/services/idp-portal/data-protection-keys && sudo chmod 750 /opt/services/idp-portal`.
+   При желании — шифрование ключей сертификатом: `OTECHSERVICE__DATAPROTECTION__CERTIFICATEPATH` (PFX с закрытым ключом,
+   mount в контейнер) + `…__CERTIFICATEPASSWORD`.
+6. **nginx-сайт** (`nginx/idp-portal.site`) теперь отдаёт CSP (`default-src 'self'`), `Permissions-Policy` и HSTS:
+   на сайте нет инлайн-скриптов/стилей (wwwroot), после `update-nginx.sh` проверить в браузере консоль на CSP-нарушения.
+7. **Отдельный сервис-клиент Admin REST (M5, опционально)**: `PORTAL_ADMIN_CLIENT_ID`/`PORTAL_ADMIN_CLIENT_SECRET` в общем `.env`
+   (клиент создаётся в консоли Keycloak: service account, роли realm-management users/groups/organizations, без standard flow).
+   Не заданы — как раньше, клиент `portal`.
 
 ## Обновление (уже задеплоен)
 

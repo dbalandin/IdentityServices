@@ -31,7 +31,7 @@ public sealed class PortalApiTests : IClassFixture<PortalFactory>
     private HttpClient Bob() => _factory.CreateClientWithToken(_factory.TokenFor(
         "bob@orga.example.com", "orga", ["user"], ["orga-team-a"]));
     private HttpClient Root() => _factory.CreateClientWithToken(_factory.TokenFor(
-        "root@rulink.example", null, ["user"], []));
+        "root@rulink.example", null, ["user", "superadmin"], [])); // суперадмин — роль superadmin (аудит 01.12.2026 H2)
 
     private static async Task<JsonElement> GetJsonAsync(HttpClient client, string url)
     {
@@ -68,10 +68,11 @@ public sealed class PortalApiTests : IClassFixture<PortalFactory>
         Assert.False(me.GetProperty("isSuperAdmin").GetBoolean());
         var roles = me.GetProperty("roles").EnumerateArray().Select(r => r.GetString()).ToList();
         Assert.Contains("admin", roles);
-        // каталог: роли — константы портала, сервисы — реестр Keycloak (объединение availableServices организаций)
+        //catalog: роли — константы портала; сервисы — что админ видит в UI (/Users): availableServices своей организации
+        // в порядке атрибута Keycloak (аудит 01.12.2026 L10; реестр всех имён — суперадмину)
         var catalog = me.GetProperty("catalog");
         Assert.Equal(["user", "admin", "auditor"], Strings(catalog.GetProperty("roles")));
-        Assert.Equal(SeedServices, Strings(catalog.GetProperty("services")));
+        Assert.Equal(SeedServices, Strings(catalog.GetProperty("services")).OrderBy(s => s, StringComparer.Ordinal).ToList());
     }
 
     [Fact]
@@ -83,15 +84,119 @@ public sealed class PortalApiTests : IClassFixture<PortalFactory>
         _factory.FakeAdmin.Orgs["org-orgb-id"] = orgb with { Services = [.. orgb.Services, "partnerservice"] };
         try
         {
-            using var bob = Bob(); // любой аутентифицированный пользователь, не только суперадмин
-            var catalog = await GetJsonAsync(bob, "/api/catalog");
+            using var dave = Dave(); // админ организации (аудит 01.12.2026 L10: реестр — только админам и суперадмину)
+            var catalog = await GetJsonAsync(dave, "/api/catalog");
             Assert.Equal(["user", "admin", "auditor"], Strings(catalog.GetProperty("roles")));
             Assert.Equal(["cadastralanalyticservice", "cadastralservice", "cryptoservice", "partnerservice"],
                 Strings(catalog.GetProperty("services")));
+
+            using var bob = Bob(); // обычный пользователь — 403: весь реестр имён ему не нужен
+            Assert.Equal(HttpStatusCode.Forbidden, (await bob.GetAsync("/api/catalog")).StatusCode);
         }
         finally
         {
             _factory.FakeAdmin.Orgs["org-orgb-id"] = orgb;
+        }
+    }
+
+    [Fact]
+    public async Task Me_Catalog_Services_Are_Limited_To_What_The_User_Sees_In_Ui()
+    {
+        // аудит 01.12.2026 L10: /api/me отдаёт реестр только суперадмину, своей организации (в порядке атрибута) — админу,
+        // пусто — остальным; /api/catalog — всегда реестр известных имён (админам и суперадмину)
+        using var alice = Alice();
+        Assert.Equal(SeedServices, Strings((await GetJsonAsync(alice, "/api/me")).GetProperty("catalog").GetProperty("services"))
+            .OrderBy(s => s, StringComparer.Ordinal).ToList());
+        Assert.Equal(SeedServices, Strings((await GetJsonAsync(alice, "/api/catalog")).GetProperty("services")));
+        using var root = Root();
+        Assert.Equal(SeedServices, Strings((await GetJsonAsync(root, "/api/me")).GetProperty("catalog").GetProperty("services")));
+        using var bob = Bob();
+        var me = await GetJsonAsync(bob, "/api/me");
+        Assert.Empty(me.GetProperty("catalog").GetProperty("services").EnumerateArray());
+        Assert.False(me.GetProperty("isSuperAdmin").GetBoolean());
+    }
+
+    // ── аутентификация API (аудит безопасности 01.12.2026) ──────────────────────
+
+    [Fact]
+    public async Task Token_For_Another_Client_Audience_Is_Rejected()
+    {
+        // M1: Identity:Audience=portal — токен, выпущенный для demo-api (любой другой клиент realm), порталом не принимается
+        using var demo = _factory.CreateClientWithToken(_factory.TokenForAudience("demo-api",
+            "alice@orga.example.com", "orga", ["user", "admin"], ["orga-managers"]));
+        using var resp = await demo.GetAsync("/api/me");
+        Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
+        Assert.Contains("invalid_token", resp.Headers.WwwAuthenticate.ToString());
+    }
+
+    [Fact]
+    public async Task Missing_Organization_Claim_Does_Not_Grant_SuperAdmin()
+    {
+        // H2: суперадмин — только роль superadmin. Прежнее правило «нет клейма organization = суперадмин»
+        // пропускало любого пользователя вне организаций и токены client_credentials (service-account-*)
+        using var orphan = _factory.CreateClientWithToken(_factory.TokenFor(
+            "orphan@rulink.example", null, ["user"], []));
+        Assert.Equal(HttpStatusCode.Forbidden, (await orphan.GetAsync("/api/organizations")).StatusCode);
+        Assert.False((await GetJsonAsync(orphan, "/api/me")).GetProperty("isSuperAdmin").GetBoolean());
+
+        // токен сервис-аккаунта: даже с ролью superadmin в realm_access (не бывает, но проверяем отсечение)
+        var claims = TestTokens.Build("service-account-portal", null, ["user", "superadmin"], []);
+        claims["preferred_username"] = "service-account-portal";
+        using var svc = _factory.CreateClientWithToken(_factory.Authority.IssueToken(claims, audience: "portal"));
+        Assert.Equal(HttpStatusCode.Forbidden, (await svc.GetAsync("/api/organizations")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await svc.GetAsync("/api/catalog")).StatusCode);
+    }
+
+    [Fact]
+    public async Task SuperAdmin_Role_Is_Not_Assignable_Through_Portal()
+    {
+        // роль superadmin создаёт только realm-bootstrap/консоль Keycloak: в фиксированном наборе портала её нет
+        using var alice = Alice();
+        using var resp = await PostJsonAsync(alice, "/api/users", new
+        {
+            email = "no-super@orga.example.com", role = "superadmin",
+            groups = Array.Empty<string>(), services = Array.Empty<string>(),
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        Assert.DoesNotContain(_factory.FakeAdmin.Users.Values, u => u.Username == "no-super@orga.example.com");
+    }
+
+    [Fact]
+    public async Task Admin_Rest_Uses_Separate_Service_Client_When_Configured()
+    {
+        // M5: Portal:AdminClientId/AdminClientSecret — свой клиент для client_credentials (права только users/groups/orgs),
+        // секрет OIDC-логина в Admin REST не используется. Каждая производная фабрика — своё приложение и свой
+        // кэш сервис-токена (singleton), поэтому первый запрос к Admin REST идёт на token endpoint с его клиентом
+        static HttpClient Client(WebApplicationFactory<Program> factory, string token)
+        {
+            var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+            client.DefaultRequestHeaders.Authorization = new("Bearer", token);
+            return client;
+        }
+
+        using (var factory = _factory.WithWebHostBuilder(b =>
+               {
+                   b.UseSetting("Portal:AdminClientId", FakeKeycloakAdmin.AdminClientId);
+                   b.UseSetting("Portal:AdminClientSecret", FakeKeycloakAdmin.AdminClientSecret);
+               }))
+        {
+            using var alice = Client(factory, _factory.TokenFor("alice@orga.example.com", "orga", ["user", "admin"], ["orga-managers"]));
+            _factory.FakeAdmin.LastTokenForm = null;
+            using var resp = await alice.GetAsync("/api/users");
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            Assert.NotNull(_factory.FakeAdmin.LastTokenForm);
+            Assert.Contains($"client_id={FakeKeycloakAdmin.AdminClientId}&", _factory.FakeAdmin.LastTokenForm);
+            Assert.Contains($"client_secret={FakeKeycloakAdmin.AdminClientSecret}", _factory.FakeAdmin.LastTokenForm);
+            Assert.DoesNotContain("client_secret=" + MockOidcAuthority.PortalClientSecret, _factory.FakeAdmin.LastTokenForm);
+        }
+
+        using (var factory = _factory.WithWebHostBuilder(_ => { })) // по умолчанию — клиент OIDC-логина portal, как раньше
+        {
+            using var dave = Client(factory, _factory.TokenFor("dave@orgb.example.com", "orgb", ["user", "admin"], ["orgb-managers"]));
+            _factory.FakeAdmin.LastTokenForm = null;
+            using var resp = await dave.GetAsync("/api/users");
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            Assert.Contains("client_id=portal&", _factory.FakeAdmin.LastTokenForm);
         }
     }
 
@@ -404,6 +509,32 @@ public sealed class PortalApiTests : IClassFixture<PortalFactory>
     }
 
     [Fact]
+    public async Task CreateUser_Rolls_Back_User_When_A_Later_Step_Fails()
+    {
+        // аудит 01.12.2026 H2: пользователь создавался в Keycloak до членства в организации; сбой на любом
+        // следующем шаге оставлял его в realm БЕЗ организации (а такой пользователь раньше был суперадмином).
+        // Теперь членство — сразу после создания, а при сбое пользователь удаляется (компенсация)
+        _factory.FakeAdmin.FailOn = r => r.Method == HttpMethod.Put
+                                         && r.RequestUri!.AbsolutePath.EndsWith("/groups/group-orga-team-a-id", StringComparison.Ordinal);
+        try
+        {
+            using var alice = Alice();
+            using var resp = await PostJsonAsync(alice, "/api/users", new
+            {
+                email = "rollback@orga.example.com", role = "user",
+                groups = new[] { "orga-team-a" }, services = Array.Empty<string>(),
+            });
+
+            Assert.Equal(HttpStatusCode.BadGateway, resp.StatusCode); // KeycloakAdminException → 502
+            Assert.DoesNotContain(_factory.FakeAdmin.Users.Values, u => u.Username == "rollback@orga.example.com");
+        }
+        finally
+        {
+            _factory.FakeAdmin.FailOn = null;
+        }
+    }
+
+    [Fact]
     public async Task CreateUser_With_Service_From_Keycloak_Outside_Catalog_Succeeds()
     {
         // Keycloak — мастер-данные availableServices (task-12): сервис, которого нет в ServiceCatalog, но который
@@ -478,6 +609,30 @@ public sealed class PortalApiTests : IClassFixture<PortalFactory>
         using var alice = Alice();
         using var resp = await PostJsonAsync(alice, "/api/groups", new { name = "orgb-hack" });
         Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("x');alert(1);//")]
+    [InlineData("a<b>&c")]
+    [InlineData("quote\"name")]
+    [InlineData("скобки (1)")]
+    public async Task CreateGroup_With_Characters_Outside_The_Rule_Is_400(string name)
+    {
+        // аудит 01.12.2026 M7: имя группы выводится в UI — только буквы (в т.ч. кириллица), цифры, «.», «_», «-»
+        using var alice = Alice();
+        using var resp = await PostJsonAsync(alice, "/api/groups", new { name });
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        Assert.DoesNotContain(_factory.FakeAdmin.Groups.Values, g => g.Name == "orga-" + name);
+    }
+
+    [Fact]
+    public async Task CreateGroup_With_Cyrillic_Name_Succeeds()
+    {
+        using var alice = Alice();
+        using var resp = await PostJsonAsync(alice, "/api/groups", new { name = "Бухгалтерия.2026_q1" });
+        Assert.Equal(HttpStatusCode.Created, resp.StatusCode);
+        var id = _factory.FakeAdmin.Groups.Values.Single(g => g.Name == "orga-Бухгалтерия.2026_q1").Id;
+        _factory.FakeAdmin.Groups.TryRemove(id, out _);
     }
 
     [Fact]
@@ -583,6 +738,28 @@ public sealed class PortalApiTests : IClassFixture<PortalFactory>
         {
             _factory.FakeAdmin.Orgs.TryRemove(org.Id, out _); // иначе new-service попадёт в реестр для остальных тестов
         }
+    }
+
+    [Fact]
+    public async Task SuperAdmin_Cannot_Create_Org_With_Prefix_Collision()
+    {
+        // аудит 01.12.2026 L7: alias orga-x сделал бы группы orga-x-* «своими» для админа orga (проверка по префиксу имени)
+        using var root = Root();
+        using var resp = await PostJsonAsync(root, "/api/organizations", new
+        {
+            alias = "orga-x", name = "Org A X", services = new[] { "cryptoservice" },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        var body = JsonDocument.Parse(await resp.Content.ReadAsStringAsync()).RootElement;
+        Assert.Contains("конфликтует по префиксу", body.GetProperty("error").GetString());
+        Assert.DoesNotContain(_factory.FakeAdmin.Orgs.Values, o => o.Alias == "orga-x");
+
+        // обратный случай: существующий orga-x сделал бы невозможным orga — здесь orgc/orgnew уже есть, проверяем orgc-c → orgc
+        using var nested = await PostJsonAsync(root, "/api/organizations", new
+        {
+            alias = "orgc-c", name = "Org C C", services = new[] { "cryptoservice" },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, nested.StatusCode);
     }
 
     [Fact]

@@ -10,6 +10,8 @@ namespace Identity.IntegrationTests;
 ///   IDENTITY_REALM    — rulink
 ///   PORTAL_BASE_URL   — портал task-07 (по умолчанию http://127.0.0.1:10030)
 ///   INIT_DEMO_PASSWORD — демо-пароль seeded-пользователей из .env (без него тесты токенов skip)
+///   PORTAL_CLIENT_SECRET — секрет клиента portal: токены для /api/* портала выпускаются только с aud=portal
+///                       (аудит 01.12.2026 M1), поэтому password grant идёт клиенту portal (dev: PORTAL_DIRECT_GRANTS=true)
 /// </summary>
 public static class TestEnv
 {
@@ -17,6 +19,7 @@ public static class TestEnv
     public static string Realm { get; } = Env("IDENTITY_REALM", "rulink");
     public static string PortalBase { get; } = Env("PORTAL_BASE_URL", "http://127.0.0.1:10030").TrimEnd('/');
     public static string? DemoPassword { get; } = Environment.GetEnvironmentVariable("INIT_DEMO_PASSWORD");
+    public static string? PortalClientSecret { get; } = Environment.GetEnvironmentVariable("PORTAL_CLIENT_SECRET")?.Trim() is { Length: > 0 } s ? s : null;
 
     public static string RealmBase => $"{IdentityBase}/realms/{Realm}";
 

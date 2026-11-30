@@ -93,18 +93,29 @@ public sealed class PortalAuthTests : IClassFixture<PortalFactory>
     {
         // прежнее правило «аутентифицирован вне организаций» пропускало любого пользователя без клейма organization
         // (созданного в Keycloak мимо портала, исключённого из организации, токен client_credentials) — теперь 403
-        var cookie = await _factory.SignInWithAuthorizationCodeAsync(
-            nonce => Tokens(nonce, "orphan@rulink.example", null, ["user"], []), path: "/Organizations");
+        const string orphan = "orphan@rulink.example";
+        var orphanId = $"user-{Guid.NewGuid():N}";
+        _factory.FakeAdmin.Users[orphanId] = new(orphanId, orphan, "Orphan", "User", OrgId: "",
+            Roles: ["user"], GroupIds: [], ServicesAttr: ""); // есть в Keycloak (сессия сверяется с ним), но вне организаций
+        try
+        {
+            var cookie = await _factory.SignInWithAuthorizationCodeAsync(
+                nonce => Tokens(nonce, orphan, null, ["user"], [], sub: orphanId), path: "/Organizations");
 
-        using var client = _factory.CreateClientNoRedirect();
-        using var orgs = await client.SendAsync(
-            PortalFactory.WithCookie(new HttpRequestMessage(HttpMethod.Get, "/Organizations"), cookie));
-        using var me = await client.SendAsync(
-            PortalFactory.WithCookie(new HttpRequestMessage(HttpMethod.Get, "/Index"), cookie));
+            using var client = _factory.CreateClientNoRedirect();
+            using var orgs = await client.SendAsync(
+                PortalFactory.WithCookie(new HttpRequestMessage(HttpMethod.Get, "/Organizations"), cookie));
+            using var me = await client.SendAsync(
+                PortalFactory.WithCookie(new HttpRequestMessage(HttpMethod.Get, "/Index"), cookie));
 
-        Assert.Equal(HttpStatusCode.Forbidden, orgs.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, me.StatusCode); // обычный пользователь — обзорная страница доступна
-        Assert.DoesNotContain("href=\"/Organizations\"", await me.Content.ReadAsStringAsync()); // и ссылки на организации нет
+            Assert.Equal(HttpStatusCode.Forbidden, orgs.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, me.StatusCode); // обычный пользователь — обзорная страница доступна
+            Assert.DoesNotContain("href=\"/Organizations\"", await me.Content.ReadAsStringAsync()); // и ссылки на организации нет
+        }
+        finally
+        {
+            _factory.FakeAdmin.Users.TryRemove(orphanId, out _);
+        }
     }
 
     [Fact]

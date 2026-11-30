@@ -93,6 +93,8 @@ builder.Services.PostConfigure<CookieAuthenticationOptions>(CookieAuthentication
         if (!await validator.IsActiveAsync(ctx.Principal!, ctx.HttpContext.RequestAborted))
         {
             ctx.RejectPrincipal();
+            // и удалить «протухшую» cookie (с чанками), как это делает cookie-обработчик при Challenge
+            ctx.Options.CookieManager.DeleteCookie(ctx.HttpContext, ctx.Options.Cookie.Name, ctx.Options.Cookie.Build(ctx.HttpContext));
             return;
         }
         ctx.Properties.SetString(SessionValidator.LastCheckedKey, DateTimeOffset.UtcNow.ToString("O"));
@@ -202,14 +204,14 @@ app.MapGet("/api/me", async (ClaimsPrincipal user, PortalAdminService svc, Cance
 .WithSummary("Кто я: клеймы, фиксированные роли, сервисы из Keycloak (реестр — суперадмину, свои — админу организации)")
 .RequireAuthorization();
 
-app.MapGet("/api/catalog", async (ClaimsPrincipal user, PortalAdminService svc, CancellationToken ct) => Results.Ok(new
+app.MapGet("/api/catalog", async (PortalAdminService svc, CancellationToken ct) => Results.Ok(new
 {
     roles = ServiceCatalog.Roles,
-    services = await CatalogServicesAsync(user, svc, ct),
+    services = (await svc.ListKnownServicesAsync(ct)).Select(s => s.Name).ToList(),
 }))
-.WithSummary("Роли — фиксированные константы портала (создавать нельзя); сервисы — из Keycloak: " +
+.WithSummary("Роли — фиксированные константы портала (создавать нельзя); сервисы — реестр Keycloak: " +
               "объединение availableServices всех организаций (новое имя вводит суперадмин в /Organizations). " +
-              "Админ организации / суперадмин")
+              "Админ организации / суперадмин (аудит 01.12.2026 L10)")
 .RequireAuthorization("OrgAdminOrSuperAdmin");
 
 app.MapGet("/api/services", async (ClaimsPrincipal user, PortalAdminService svc, CancellationToken ct) =>

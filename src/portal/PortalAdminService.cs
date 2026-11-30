@@ -68,6 +68,8 @@ public sealed record PortalOrgView(string Alias, string Name, IReadOnlyList<stri
 ///   4) группы организации именуются с префиксом `<orgAlias>-` (соглашение task-02);
 ///   5) у каждого созданного порталом пользователя есть личная группа `<orgAlias>-<username>_<domain>` (email с «@» → «_»;
 ///      PersonalGroupName) — создаётся при создании пользователя, если её ещё нет, и пользователь в неё включается.
+/// Суперадмин (организации) — только явная realm-роль `superadmin` (<see cref="IsSuperAdmin"/>, fail-closed);
+/// членство в организации при создании пользователя — сразу после создания, при сбое пользователь удаляется (компенсация).
 /// Сверх этого портал ничего не умеет — создание realm-ролей и элементов scope API портала не предоставляет.
 /// </summary>
 public sealed class PortalAdminService

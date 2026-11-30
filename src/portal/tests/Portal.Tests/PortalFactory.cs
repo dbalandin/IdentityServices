@@ -80,6 +80,9 @@ public sealed class PortalFactory : WebApplicationFactory<Program>
     public HttpClient CreateClientNoRedirect()
         => CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
 
+    /// <summary>Сырые Set-Cookie ответа колбэка последнего OIDC-входа (атрибуты cookie сессии: Secure/HttpOnly/SameSite/Expires).</summary>
+    public IReadOnlyList<string> LastCallbackSetCookies { get; private set; } = [];
+
     /// <summary>
     /// Настоящий OIDC-логин (authorization code + PKCE) через мок-Keycloak — без браузера:
     /// GET <paramref name="path"/> без сессии → 302 на авторизацию (state, nonce, correlation- и nonce-cookie)
@@ -107,6 +110,7 @@ public sealed class PortalFactory : WebApplicationFactory<Program>
             challengeCookies));
         Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode); // сессия создана, возврат на исходную страницу
         Assert.Equal(path, callback.Headers.Location!.ToString());
+        LastCallbackSetCookies = callback.Headers.GetValues("Set-Cookie").ToList();
 
         return CookieHeader(callback);
     }

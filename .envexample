@@ -54,6 +54,10 @@ DEMO_CLIENT_SECRET=change-me-demo-client-secret
 DEMO_API_REDIRECT_URIS=
 DEMO_API_WEB_ORIGINS=
 # разрешённые redirect-URI / web-origins портала (P4, dev-значения)
+PORTAL_DIRECT_GRANTS=true
+# password grant (direct access grants) клиента portal — ТОЛЬКО dev: токен с aud=portal для ручных проверок /api/*
+# и интеграционных тестов. На стенде НЕ задавать (клиент создаётся с directAccessGrantsEnabled=false —
+# аудит безопасности 01.12.2026, M1/M2)
 PORTAL_REDIRECT_URIS=http://127.0.0.1:10030/*
 PORTAL_WEB_ORIGINS=http://127.0.0.1:10030
 

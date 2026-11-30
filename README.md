@@ -44,8 +44,8 @@ cd examples/demopage  && dotnet run --urls http://127.0.0.1:10040  # OIDC-сай
 ```bash
 set -a; . ./.env; set +a
 dotnet test examples/demo-api/tests/DemoApi.Tests       # 21: контракт/эндпоинты demo-api (мок-authority)
-dotnet test examples/demopage/tests/Demopage.Tests    # 19: OIDC-логин/выход demopage (мок IdP + мок demo-api; в т.ч. настоящий code flow)
-dotnet test src/portal/tests/Portal.Tests               # 69: орг-изоляция/валидации портала, OIDC-вход и выход через IdentityService, страницы пользователя (/Users, /Users/{id}), `/Organizations` и обзорная `/`: сервисы — только из Keycloak (availableServices организации + реестр известных имён; локального каталога в портале нет), названия из Data/services.yml, личная группа и флаги пароля при создании пользователя (мок IdP + мок Admin REST)
+dotnet test examples/demopage/tests/Demopage.Tests    # 17: OIDC-логин/выход demopage (мок IdP + мок demo-api; в т.ч. настоящий code flow)
+dotnet test src/portal/tests/Portal.Tests               # 89: орг-изоляция/валидации портала, OIDC-вход и выход через IdentityService, суперадмин — роль superadmin (fail-closed), aud=portal, сессия с проверкой по Keycloak, logout POST-only (аудит безопасности 01.12.2026), страницы пользователя (/Users, /Users/{id}), `/Organizations` и обзорная `/`: сервисы — только из Keycloak (availableServices организации + реестр известных имён; локального каталога в портале нет), названия из Data/services.yml, личная группа и флаги пароля при создании пользователя (мок IdP + мок Admin REST)
 dotnet test tests/Identity.IntegrationTests             # 10: живое окружение (без Keycloak — сами skip)
 ```
 

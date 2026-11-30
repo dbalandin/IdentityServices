@@ -5,7 +5,10 @@
 1. **Контракт JWT** (`JwtContractTests`) — password grant seeded-пользователей, сверка с эталоном
    `docs/contracts/jwt-claims.md` (§8: состав клеймов, значения §4, подпись RS256 по JWKS realm'а).
 2. **Орг-изоляция портала** (`PortalIsolationTests`) — admin org A видит только свою организацию;
-   операции с пользователями org B → 403; создание пользователя своей организации → 201.
+   операции с пользователями org B → 403; создание пользователя своей организации → 201; токен другого клиента
+   (`demo-api`) порталом отклоняется (401, аудит 01.12.2026 M1). Токены для `/api/*` выпускаются клиенту `portal`
+   (password grant, секрет `PORTAL_CLIENT_SECRET`) — в dev для этого `.envexample` задаёт `PORTAL_DIRECT_GRANTS=true`
+   (на стенде не задавать).
 3. **Безопасность** (`SecurityTests`) — 5 неверных паролей → временная блокировка;
    неверный логин и несуществующий логин неотличимы (ошибка + тайминг);
    forgot-password не раскрывает существование username.
@@ -24,7 +27,8 @@ docker compose --env-file ../.env up -d
 
 # 2) портал (второй терминал)
 cd src/portal
-set -a; . ../../.env; set +a          # PORTAL_CLIENT_SECRET / INIT_DEMO_PASSWORD
+set -a; . ../../.env; set +a          # PORTAL_CLIENT_SECRET / INIT_DEMO_PASSWORD (init-realm.sh уже создал роль superadmin,
+                                      # audience mapper portal-audience и password grant клиента portal — PORTAL_DIRECT_GRANTS=true)
 dotnet run --urls http://127.0.0.1:10030
 
 # 3) тесты (третий терминал, из корня репо)
@@ -47,5 +51,5 @@ dotnet test tests/Identity.IntegrationTests
   seeded-пользователи не страдают; временные пользователи (`it-*`, `lock-*`) удаляются/остаются
   заблокированными — безвредно для повторных прогонов (email с таймстампом).
 - Юнит/интеграционные тесты без живого окружения: `examples/demo-api/tests/DemoApi.Tests` (21),
-  `examples/demopage/tests/Demopage.Tests` (19) и `src/portal/tests/Portal.Tests` (69) —
+  `examples/demopage/tests/Demopage.Tests` (17) и `src/portal/tests/Portal.Tests` (89) —
   мок-authority/мок IdP + мок demo-api/мок Admin REST.

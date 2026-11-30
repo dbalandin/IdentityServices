@@ -8,6 +8,29 @@
 Каждый пункт: **что** → **где** → **как исправить** → **как проверить**. Приоритет: P0 — спринт, P1 — ближайший
 релиз, P2 — по возможности.
 
+## Статус реализации (2026-12-01)
+
+Все пункты реализованы в коде (незакоммичено, решение о коммите — за владельцем); тесты `Portal.Tests` 69 → 89,
+`Demopage.Tests` 19 → 17, `IdentityService.Tests` 106 → 105 (теории про GET-выход заменены), `DemoApi.Tests` 21 — зелёные.
+
+| ID | Статус | Где |
+|---|---|---|
+| H2 | ✅ | `Program.cs` (политика `SuperAdmin` = роль `superadmin` + не `service-account-*`), `ServiceCatalog.SuperAdminRole`, `PortalAdminService.IsSuperAdmin/IsOrgAdmin/IsServiceAccount`, `CreateUserAsync` — членство сразу после создания + компенсация; `realm-bootstrap.sh` — роль `superadmin` и назначение `root` |
+| M1 | ✅ | `appsettings.json`/compose `Identity:Audience=portal`; audience mapper `portal-audience` в `realm-bootstrap.sh`; dev: `PORTAL_DIRECT_GRANTS` (password grant клиента portal для интеграционных тестов) |
+| M7 | ✅ | `Pages/Groups.cshtml` (`data-confirm`/`data-name`), `wwwroot/js/portal.js`, `wwwroot/css/portal.css`, `_Layout` без инлайн-стилей, `UseStaticFiles`; `GroupName` (whitelist); CSP + Permissions-Policy + HSTS в `deploy/idp-portal/nginx/idp-portal.site` |
+| M4 | ✅ | `Program.cs` PostConfigure cookie: `SecurePolicy.Always`, `SameSite=Lax`, `OnValidatePrincipal` → `SessionValidator`; `Identity:CookieLifetime=02:00:00`; `Portal:SessionCheckInterval` (10 мин) |
+| L2 | ✅ | библиотека `IdentityService`: `MapRulinkAccount` — только POST + `IAntiforgery` (GET → 405, без токена → 400), `AddAntiforgery`; `_Layout` (и demopage) — `asp-antiforgery="true"` |
+| L5 | ✅ | `12-idp-portal_deploy.sh`/`update-idp-portal.sh`: ключи `700`, папка `750`; `OTech.Shared.AddCustomDataProtection`: каталог 700 на Linux, опциональное шифрование ключей сертификатом (`OTechService:DataProtection:CertificatePath`) |
+| L6 | ✅ | `OTech.Shared.AddForwardHeaders(IConfiguration?)`: доверенные сети по умолчанию (loopback, 172.16.0.0/12, 192.168.0.0/16), переопределение `OTechService:ForwardedHeaders:KnownNetworks` |
+| M5 | ✅ | `PortalOptions.AdminClientId/AdminClientSecret` (env `PORTAL_ADMIN_CLIENT_ID/SECRET`), `AdminTokenProvider` — клиент для `client_credentials`; compose |
+| L7 | ✅ | `CreateOrganizationAsync` — префиксная коллизия alias → 400 |
+| L8 | ✅ | `Program.cs` PostConfigure OIDC `OnRemoteFailure` → 400 |
+| L9 | ✅ | логи по `sub` (`AdminIdOf`) вместо e-mail |
+| L10 | ✅ | `/api/catalog` — политика `OrgAdminOrSuperAdmin`; `catalog.services` в `/api/me` — по роли |
+
+**Порядок развёртывания** — `deploy/idp-portal/README.md`, «Зависимости», п. 4: сначала обновлённый `realm-bootstrap.sh`
+(роль `superadmin`, audience mapper), затем образ портала; на стенде один раз `chmod 700` на каталог ключей.
+
 ## Сводка
 
 | ID (аудита) | Приоритет | Замечание | Компонент |

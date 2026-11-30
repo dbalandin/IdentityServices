@@ -255,13 +255,16 @@ DEMO_REDIRECT_JSON='['"$(printf '%s' "${DEMO_API_REDIRECT_URIS:-http://127.0.0.1
 DEMO_ORIGINS_JSON='['"$(printf '%s' "${DEMO_API_WEB_ORIGINS:-+}" | tr ',' '\n' | sed 's/^/"/;s/$/"/' | paste -sd, -)"']'
 
 # portal — confidential + сервис-аккаунт (Admin REST для портала, P4)
+# Direct Access Grants (password grant) клиента portal ВЫКЛЮЧЕН по умолчанию: /api/* принимает только токены
+# с aud=portal (аудит безопасности 01.12.2026 M1), а password grant — канал подбора паролей; на стенде не включать.
+# PORTAL_DIRECT_GRANTS=true — только dev: токены alice/dave с aud=portal для tests/Identity.IntegrationTests и ручных проверок.
 portal_id=$(get_client_id portal)
 if [ -z "$portal_id" ]; then
   kc create clients -r "$REALM" \
     -s clientId=portal -s name="RuLink Admin Portal" -s enabled=true \
     -s publicClient=false -s clientAuthenticatorType=client-secret \
     -s "secret=$(json_escape "$PORTAL_CLIENT_SECRET")" \
-    -s serviceAccountsEnabled=true -s standardFlowEnabled=true -s directAccessGrantsEnabled=false \
+    -s serviceAccountsEnabled=true -s standardFlowEnabled=true -s directAccessGrantsEnabled="${PORTAL_DIRECT_GRANTS:-false}" \
     -s "redirectUris=$PORTAL_REDIRECT_JSON" -s "webOrigins=$PORTAL_ORIGINS_JSON"
   portal_id=$(get_client_id portal)
   log "создан клиент portal (confidential, service account)"
@@ -269,7 +272,7 @@ else
   kc update "clients/$portal_id" -r "$REALM" \
     -s enabled=true -s publicClient=false -s clientAuthenticatorType=client-secret \
     -s "secret=$(json_escape "$PORTAL_CLIENT_SECRET")" \
-    -s serviceAccountsEnabled=true -s standardFlowEnabled=true -s directAccessGrantsEnabled=false \
+    -s serviceAccountsEnabled=true -s standardFlowEnabled=true -s directAccessGrantsEnabled="${PORTAL_DIRECT_GRANTS:-false}" \
     -s "redirectUris=$PORTAL_REDIRECT_JSON" -s "webOrigins=$PORTAL_ORIGINS_JSON"
   log "клиент portal обновлён"
 fi

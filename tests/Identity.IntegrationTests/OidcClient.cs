@@ -15,18 +15,24 @@ public sealed class OidcClient : IDisposable
         public bool HasToken => AccessToken is { Length: > 0 };
     }
 
-    public async Task<TokenResponse> PasswordGrantAsync(string username, string password, string clientId = "demo-api")
+    /// <summary>Password grant (dev-only direct access grants). <paramref name="clientSecret"/> — для confidential-клиента
+    /// (portal: токен с aud=portal для API портала, аудит 01.12.2026 M1).</summary>
+    public async Task<TokenResponse> PasswordGrantAsync(string username, string password, string clientId = "demo-api",
+        string? clientSecret = null)
     {
+        var form = new Dictionary<string, string>
+        {
+            ["grant_type"] = "password",
+            ["client_id"] = clientId,
+            ["username"] = username,
+            ["password"] = password,
+            ["scope"] = "openid profile email",
+        };
+        if (clientSecret is not null)
+            form["client_secret"] = clientSecret;
         using var resp = await _http.PostAsync(
             $"{TestEnv.RealmBase}/protocol/openid-connect/token",
-            new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["grant_type"] = "password",
-                ["client_id"] = clientId,
-                ["username"] = username,
-                ["password"] = password,
-                ["scope"] = "openid profile email",
-            }));
+            new FormUrlEncodedContent(form));
         var body = await resp.Content.ReadAsStringAsync();
         if (resp.StatusCode != HttpStatusCode.OK)
         {

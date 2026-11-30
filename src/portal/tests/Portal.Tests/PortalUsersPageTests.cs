@@ -21,7 +21,8 @@ public sealed class PortalUsersPageTests : IClassFixture<PortalFactory>
     public PortalUsersPageTests(PortalFactory factory) => _factory = factory;
 
     private Task<FormSession> SignInOrgAdminAsync()
-        => FormSession.SignInAsync(_factory, Alice, "orga", ["user", "admin"], ["orga-managers"], sub: "sub-alice-users");
+        // sub = id пользователя Keycloak (фейк): сессия проверяется по Keycloak на каждом запросе (аудит 01.12.2026 M4)
+        => FormSession.SignInAsync(_factory, Alice, "orga", ["user", "admin"], ["orga-managers"], sub: _factory.FakeAdmin.User(Alice).Id);
 
     /// <summary>Имена групп пользователя в фейке.</summary>
     private List<string> GroupNames(FakeKeycloakAdmin.FakeUser user)
@@ -132,11 +133,12 @@ public sealed class PortalUsersPageTests : IClassFixture<PortalFactory>
         // рядом с каждым чекбоксом — скрытый input «false»: заблокированный чекбокс в форму не попадает, значение всё равно придёт
         Assert.NotNull(FormSession.Input(html, "ChangeAtNextLogin", "false"));
         Assert.NotNull(FormSession.Input(html, "PasswordChangeDisabled", "false"));
-        // отмеченный флаг блокирует второй (заблокированный чекбокс в форму не отправляется)
-        Assert.Contains("getElementById(\"ChangeAtNextLogin\")", html);
-        Assert.Contains("getElementById(\"PasswordChangeDisabled\")", html);
-        Assert.Contains("b.disabled = a.checked", html);
-        Assert.Contains("a.disabled = b.checked", html);
+        // отмеченный флаг блокирует второй (заблокированный чекбокс в форму не отправляется) — внешний скрипт
+        // wwwroot/js/portal.js (аудит 01.12.2026 M7: без инлайн-<script>, чтобы работала CSP); сервер проверяет то же самое
+        Assert.Contains("src=\"/js/portal.js?v=", html);
+        Assert.Contains("id=\"ChangeAtNextLogin\"", html);
+        Assert.Contains("id=\"PasswordChangeDisabled\"", html);
+        Assert.DoesNotContain("<script>", html);
     }
 
     [Fact]
