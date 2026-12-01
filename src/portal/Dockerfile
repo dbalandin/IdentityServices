@@ -10,7 +10,7 @@
 #     -t cr.yandex/crp9et2dv05vocv8pagt/idp-portal:latest src/portal
 #
 # Порядок сборки и деплоя — deploy/idp-portal/README.md.
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0.403 AS build
 ARG BUILD_CONFIGURATION=Release
 
 # Структура каталогов повторяет относительные ProjectReference из Portal.csproj:
