@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using Portal.Services;
 
 namespace Portal.Tests;
 

@@ -1,4 +1,6 @@
-namespace Portal;
+using Portal.Services;
+
+namespace Portal.Models;
 
 /// <summary>
 /// Фиксированные константы портала (PRD FR 6): прикладные realm-роли.

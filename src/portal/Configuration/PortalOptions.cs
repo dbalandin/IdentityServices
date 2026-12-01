@@ -1,4 +1,4 @@
-namespace Portal;
+namespace Portal.Configuration;
 
 /// <summary>
 /// Настройки портала вне аутентификации (секция Portal в appsettings / env Portal__*):

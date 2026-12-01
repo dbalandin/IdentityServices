@@ -1,4 +1,4 @@
-namespace Portal;
+namespace Portal.Models;
 
 /// <summary>Нарушение org-изоляции: админ пытается работать вне своей организации → HTTP 403.</summary>
 public sealed class PortalForbiddenException(string message) : Exception(message);

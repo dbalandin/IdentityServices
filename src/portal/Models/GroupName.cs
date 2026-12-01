@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace Portal;
+namespace Portal.Models;
 
 /// <summary>
 /// Правило имени группы, создаваемой администратором организации (аудит безопасности 01.12.2026, M7):

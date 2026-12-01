@@ -1,6 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
 using System.Net;
 using Xunit;
+using Portal.Models;
+using Portal.Services;
 
 namespace Portal.Tests;
 
@@ -35,7 +37,7 @@ public sealed class PortalUsersPageTests : IClassFixture<PortalFactory>
         {
             var user = _factory.FakeAdmin.Users.Values.FirstOrDefault(u => u.Username == email);
             if (user is not null) _factory.FakeAdmin.Users.TryRemove(user.Id, out _);
-            var personal = Portal.PortalAdminService.PersonalGroupName("orga", email);
+            var personal = Portal.Services.PortalAdminService.PersonalGroupName("orga", email);
             foreach (var g in _factory.FakeAdmin.Groups.Values.Where(g => g.Name == personal).ToList())
                 _factory.FakeAdmin.Groups.TryRemove(g.Id, out _);
         }

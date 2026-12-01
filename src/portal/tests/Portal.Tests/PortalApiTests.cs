@@ -4,6 +4,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using Portal.Models;
+using Portal.Services;
 
 namespace Portal.Tests;
 
@@ -451,7 +453,7 @@ public sealed class PortalApiTests : IClassFixture<PortalFactory>
             {
                 var u = _factory.FakeAdmin.Users.Values.FirstOrDefault(x => x.Username == email);
                 if (u is not null) _factory.FakeAdmin.Users.TryRemove(u.Id, out _);
-                foreach (var g in _factory.FakeAdmin.Groups.Values.Where(g => g.Name == Portal.PortalAdminService.PersonalGroupName("orga", email)).ToList())
+                foreach (var g in _factory.FakeAdmin.Groups.Values.Where(g => g.Name == Portal.Services.PortalAdminService.PersonalGroupName("orga", email)).ToList())
                     _factory.FakeAdmin.Groups.TryRemove(g.Id, out _);
             }
         }

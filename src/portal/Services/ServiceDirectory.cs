@@ -4,7 +4,7 @@ using YamlDotNet.Core;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
-namespace Portal;
+namespace Portal.Services;
 
 /// <summary>Запись справочника сервисов (Data/services.yml): название, URL и описание сервиса по его имени.</summary>
 public sealed record ServiceDirectoryEntry(string Name, string? Title, string? Url, string? Description)

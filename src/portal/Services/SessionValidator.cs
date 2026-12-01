@@ -1,8 +1,10 @@
 using System.Security.Claims;
 using IdentityService;
+using Portal.Configuration;
 using Portal.KeycloakAdmin;
+using Portal.Models;
 
-namespace Portal;
+namespace Portal.Services;
 
 /// <summary>
 /// Актуальность cookie-сессии по Keycloak (аудит безопасности 01.12.2026, M4). Сессия портала самодостаточная —

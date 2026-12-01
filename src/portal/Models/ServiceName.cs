@@ -1,6 +1,8 @@
 using System.Text.RegularExpressions;
 
-namespace Portal;
+using Portal.Services;
+
+namespace Portal.Models;
 
 /// <summary>
 /// Правило имени сервиса — значения атрибута организации <c>availableServices</c> и имен в пользовательском

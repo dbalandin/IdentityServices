@@ -37,7 +37,7 @@ keycloak должен быть мастер системой информаци�
 
 ## Ссылки
 
-- `src/portal/ServiceDirectory.cs` — чтение/разбор `Data/services.yml`
+- `src/portal/Services/ServiceDirectory.cs` — чтение/разбор `Data/services.yml`
 - `docs/contracts/jwt-claims.md` §4 — хранение `availableServices` и справочник названий
 
 

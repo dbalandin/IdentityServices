@@ -2,6 +2,8 @@ using System.Security.Claims;
 using IdentityService;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Portal.Models;
+using Portal.Services;
 
 namespace Portal.Pages;
 

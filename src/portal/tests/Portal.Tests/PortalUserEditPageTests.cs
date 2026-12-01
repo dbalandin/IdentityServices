@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using System.Net;
 using System.Text.RegularExpressions;
 using Xunit;
+using Portal.Services;
 
 namespace Portal.Tests;
 

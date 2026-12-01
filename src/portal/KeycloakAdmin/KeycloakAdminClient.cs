@@ -2,7 +2,8 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using IdentityService;
-using Portal;
+using Portal.Configuration;
+using Portal.Models;
 
 namespace Portal.KeycloakAdmin;
 
