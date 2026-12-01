@@ -7,9 +7,9 @@
 #   docker build --build-context identityservice=../IdentityService/IdentityService \
 #                --build-context otech=../../OTech.Shared \
 #     --provenance=false --sbom=false \
-#     -t cr.yandex/crp9et2dv05vocv8pagt/idp-portal:latest src/portal
+#     -t cr.yandex/crp9et2dv05vocv8pagt/identityservice-idm:latest src/portal
 #
-# Порядок сборки и деплоя — deploy/idp-portal/README.md.
+# Порядок сборки и деплоя — deploy/identityservice-idm/README.md.
 FROM mcr.microsoft.com/dotnet/sdk:10.0.403 AS build
 ARG BUILD_CONFIGURATION=Release
 
@@ -47,7 +47,7 @@ WORKDIR /app
 COPY --from=build /app .
 EXPOSE 8080
 # не-root пользователь app (APP_UID=1654) — от него работает контейнер на стенде (user в compose
-# тот же uid): владелец /opt/services/idp-portal и каталогов volume (ключи DataProtection, логи)
+# тот же uid): владелец /opt/services/identityservice-idm и каталогов volume (ключи DataProtection, логи)
 USER $APP_UID
-# контейнер слушает 8080 (ASPNETCORE_HTTP_PORTS в образе); порт хоста — в docker-compose (127.0.0.1:10013:8080)
+# контейнер слушает 8080 (ASPNETCORE_HTTP_PORTS в образе); порт хоста — в docker-compose (127.0.0.1:10014:8080)
 ENTRYPOINT ["dotnet", "Portal.dll"]

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 ##########################################################
-# Update and restart idp-portal (portal)
+# Update and restart identityservice-idm (portal)
 # Author: oblakotech
 # Contact: developers@rulink.io
-# Last edit: 2026112901
+# Last edit: 2026120101
 ##########################################################
 
 set -e
 
-CONTAINERNAME="idp-portal"
+CONTAINERNAME="identityservice-idm"
 # 1654 — пользователь app (APP_UID) образа .NET, от него работает контейнер (как у остальных .NET-сервисов стенда)
 CONTAINERUSER="1654"
 ROOT_DIR="/opt/services"

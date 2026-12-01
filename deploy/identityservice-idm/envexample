@@ -1,5 +1,5 @@
 # ============================================================
-# idp-portal (портал администратора) — переменные docker-compose
+# identityservice-idm (портал администратора) — переменные docker-compose
 # (docker compose rulink-compose читает их из .env стенда)
 # Секретов здесь нет: секрет confidential-клиента portal — PORTAL_CLIENT_SECRET
 # общего .env стенда (им keycloak-rulink/init/realm-bootstrap.sh создаёт клиента,

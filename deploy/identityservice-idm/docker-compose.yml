@@ -1,18 +1,18 @@
-# idp-portal — портал администратора Keycloak (src/portal)
+# identityservice-idm — портал администратора Keycloak (src/portal)
 # Фрагмент общего compose.yaml стенда rulink-compose (srv-05): сервис
 # вложен в секцию services (merge: cat docker-compose.yml >> compose.yaml).
-# URL: https://idp-portal.rulink.io (nginx -> 127.0.0.1:10013)
+# URL: https://idm.rulink.io (nginx -> 127.0.0.1:10014)
 # Аутентификация — библиотека IdentityService, режим Hybrid (appsettings.json образа):
 # UI — OIDC-логин (cookie rulink_idp), /api/* и Authorization: Bearer — JWT realm rulink.
-  idp-portal:
-    image: "idp-portal:latest"
-    container_name: idp-portal
+  identityservice-idm:
+    image: "identityservice-idm:latest"
+    container_name: identityservice-idm
     ports:
-      - "127.0.0.1:10013:8080"
+      - "127.0.0.1:10014:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
-      # за nginx (idp-portal.rulink.io): доверять X-Forwarded-Proto/Host/For
-      # -> redirect_uri формируется как https://idp-portal.rulink.io/signin-oidc
+      # за nginx (idm.rulink.io): доверять X-Forwarded-Proto/Host/For
+      # -> redirect_uri формируется как https://idm.rulink.io/signin-oidc
       ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
       IDENTITY__AUTHORITY: ${IDPPORTAL_IDENTITY_AUTHORITY}
       # confidential-клиент portal (создаёт keycloak-rulink/init/realm-bootstrap.sh) — один и тот
@@ -47,10 +47,10 @@
     # /opt/resources/nlog.config читает WebAppServicesExtensions); ключи DataProtection и
     # файловые логи NLog — в ней же
     volumes:
-      - /opt/services/idp-portal:/opt
-      - /opt/services/idp-portal/logs:/app/logs
+      - /opt/services/identityservice-idm:/opt
+      - /opt/services/identityservice-idm/logs:/app/logs
     # не-root пользователь app (APP_UID=1654) из образа mcr.microsoft.com/dotnet/aspnet — та же
-    # конвенция, что у остальных .NET-сервисов стенда: рабочая папка /opt/services/idp-portal и
+    # конвенция, что у остальных .NET-сервисов стенда: рабочая папка /opt/services/identityservice-idm и
     # каталоги volume принадлежат 1654 (CONTAINERUSER в 12-/update-скриптах), иначе портал не
     # сможет записать ключи DataProtection и логи
     user: "1654:1654"
@@ -69,4 +69,4 @@
     logging:
       driver: "journald"
       options:
-        tag: "idp-portal"
+        tag: "identityservice-idm"

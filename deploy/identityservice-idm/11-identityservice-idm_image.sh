@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 ##########################################################
-# Pull idp-portal (portal) image from Yandex Registry
+# Pull identityservice-idm (portal) image from Yandex Registry
 # Author: oblakotech
 # Contact: developers@rulink.io
-# Last edit: 2026112901
+# Last edit: 2026120101
 ##########################################################
 
 set -e
 
-IMAGEPATH="cr.yandex/crp9et2dv05vocv8pagt/idp-portal"
-CONTAINERNAME="idp-portal"
+IMAGEPATH="cr.yandex/crp9et2dv05vocv8pagt/identityservice-idm"
+CONTAINERNAME="identityservice-idm"
 
 echo "Get IAM token for Yandex Container Registry before pull image"
 echo "execute: yc iam create-token on admin ws and copy token"
@@ -30,7 +30,7 @@ echo "Script completed"
 echo "-------------------------------"
 echo ""
 echo "Next steps:"
-echo "Set Environments: sudo ./12-idp-portal_deploy.sh"
+echo "Set Environments: sudo ./12-identityservice-idm_deploy.sh"
 echo "Script completed"
 echo "-------------------------------"
 echo ""

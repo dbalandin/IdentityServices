@@ -1,13 +1,13 @@
 server {
         listen 443 ssl;
-        server_name idp-portal.rulink.io;
+        server_name idm.rulink.io;
 
         include snippets/ssl.conf;
         include snippets/https.common.conf;
         include /etc/nginx/mime.types;
 
         default_type text/html;
-        root /opt/services/idp-portal/;
+        root /opt/services/identityservice-idm/;
 
         # OIDC: cookie-сессия (rulink_idp + куски C1, C2… по 4 КБ: клеймы контракта) возвращается браузером
         # ОДНОЙ строкой Cookie: — у портала токены не сохраняются (SaveTokens=false), но клеймы контракта
@@ -16,7 +16,7 @@ server {
         large_client_header_buffers 4 32k;
 
         location / {
-                proxy_pass http://localhost:10013;
+                proxy_pass http://localhost:10014;
                 include snippets/httpsite.conf;
                 include snippets/headers.conf;
 
@@ -41,6 +41,6 @@ server {
 
 server {
         listen 80;
-        server_name idp-portal.rulink.io;
+        server_name idm.rulink.io;
         return 301 https://$server_name$request_uri;
 }

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 ##########################################################
-# Set up idp-portal (portal) service
+# Set up identityservice-idm (portal) service
 # Author: oblakotech
 # Contact: developers@rulink.io
-# Last edit: 2026112901
+# Last edit: 2026120101
 ##########################################################
 
 set -e
 
-CONTAINERNAME="idp-portal"
+CONTAINERNAME="identityservice-idm"
 # 1654 — пользователь app (APP_UID) в образах mcr.microsoft.com/dotnet: от него работает контейнер
 # (USER $APP_UID в Dockerfile), поэтому рабочая папка сервиса и каталоги volume должны принадлежать
 # ему — та же конвенция, что у остальных .NET-сервисов стенда (update-cadastralservice.sh и др.)
@@ -31,7 +31,7 @@ function makeServiceDirs() {
 }
 
 # Конфигурация стенда (resources/nlog.config -> /opt/resources/nlog.config, mount /opt/services/{name}:/opt):
-# копия в z-config (оттуда её применяет update-idp-portal.sh) и сразу в рабочую папку сервиса —
+# копия в z-config (оттуда её применяет update-identityservice-idm.sh) и сразу в рабочую папку сервиса —
 # иначе до первого запуска update-скрипта портал работает без nlog.config (только console).
 # Idempotent: повторный запуск не плодит resources/resources.
 function copyResources() {
