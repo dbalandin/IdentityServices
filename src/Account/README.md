@@ -2,6 +2,22 @@
 
 Account — приложение Razor Pages для пользователей realm `rulink`. Профиль читается и сохраняется через `/realms/rulink/account/` с access token вошедшего пользователя. Группы и realm-роли отображаются из клеймов текущей OIDC-сессии. Действия с паролем и электронной почтой открывают соответствующую форму Keycloak и возвращают пользователя в кабинет.
 
+## Публикация на srv-05
+
+| Параметр | Значение |
+|---|---|
+| Сервер | `srv-05.oblakotech.ru` |
+| Публичный адрес | `https://account.rulink.io` |
+| Порт хоста → порт контейнера | `127.0.0.1:10015` → `8080/tcp` |
+| Контейнер | `account` |
+| Образ | `cr.yandex/crp9et2dv05vocv8pagt/account:latest` |
+| OIDC-клиент | `rulink-account`, realm `rulink` |
+| Секрет | `ACCOUNT_CLIENT_SECRET`, выдаёт Keycloak для этого клиента |
+
+Для стенда callback входа — `https://account.rulink.io/signin-oidc`, выхода — `https://account.rulink.io/signout-callback-oidc`. Установщик проверяет, что upstream nginx совпадает с портом в `envexample` и что порт доступен.
+
+Файлы стенда и порядок сборки приведены в [инструкции деплоя Account](../../deploy/account/README.md).
+
 ## Подготовка Keycloak 26.7.5
 
 1. Создайте OIDC-клиент `rulink-account`. Включите Client authentication и Standard flow, задайте PKCE S256. Оставьте Service accounts, Direct access grants и Implicit flow выключенными. Для локального запуска задайте Valid redirect URIs `https://localhost:7006/signin-oidc` и Valid post logout redirect URIs `https://localhost:7006/signout-callback-oidc`.

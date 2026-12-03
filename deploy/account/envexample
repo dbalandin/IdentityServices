@@ -1,0 +1,3 @@
+ACCOUNT_HOST_PORT=10015
+ACCOUNT_AUTHORITY=https://idp.rulink.io/realms/rulink
+# ACCOUNT_CLIENT_SECRET поступает от клиента rulink-account в отдельном .env на сервере.
