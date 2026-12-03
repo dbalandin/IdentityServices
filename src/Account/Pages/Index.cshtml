@@ -1,0 +1,50 @@
+@page
+@using IdentityService
+@model IndexModel
+@{
+    ViewData["Title"] = "Личный кабинет";
+}
+<h1>Личный кабинет</h1>
+@if (TempData["Saved"] is true) { <p role="status">Изменения сохранены.</p> }
+<section>
+    <h2>Личные данные</h2>
+    <form method="post" asp-page-handler="Profile" class="profile">
+        <div asp-validation-summary="All" role="alert"></div>
+        <label asp-for="LastName">Фамилия</label><input asp-for="LastName" autocomplete="family-name" required />
+        <label asp-for="FirstName">Имя</label><input asp-for="FirstName" autocomplete="given-name" required />
+        <label asp-for="MiddleName">Отчество</label><input asp-for="MiddleName" autocomplete="additional-name" />
+        @if (Model.Profile.HasPhone)
+        {
+            <label asp-for="Phone">Телефон</label><input asp-for="Phone" type="tel" autocomplete="tel" required />
+        }
+        <button type="submit">Сохранить</button>
+    </form>
+</section>
+<section>
+    <h2>Электронная почта</h2>
+    <p>@Model.Profile.Email
+    @if (!string.IsNullOrWhiteSpace(Model.Profile.Email))
+    {
+        <span>· @(Model.Profile.EmailVerified ? "Подтверждена" : "Ожидает подтверждения")</span>
+    }</p>
+    <div class="actions">
+        <form method="post" asp-page-handler="Email"><button>Изменить почту</button></form>
+        @if (!Model.Profile.EmailVerified && !string.IsNullOrWhiteSpace(Model.Profile.Email))
+        {
+            <form method="post" asp-page-handler="VerifyEmail"><button>Подтвердить почту</button></form>
+        }
+    </div>
+</section>
+<section>
+    <h2>Пароль</h2>
+    @if (Model.Profile.PasswordLocked) { <p>Администратор запретил смену пароля.</p> }
+    else { <form method="post" asp-page-handler="Password"><button>Сбросить пароль</button></form> }
+</section>
+<section>
+    <h2>Мои группы</h2>
+    @if (User.Groups().Count == 0) { <p>Нет групп.</p> }
+    else { <ul>@foreach (var group in User.Groups()) { <li>@group</li> }</ul> }
+    <h2>Мои роли</h2>
+    @if (User.RealmRoles().Count == 0) { <p>Нет ролей.</p> }
+    else { <ul>@foreach (var role in User.RealmRoles()) { <li>@role</li> }</ul> }
+</section>

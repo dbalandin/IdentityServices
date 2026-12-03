@@ -1,0 +1,18 @@
+@inject IdentityService.IdentityConfiguration Identity
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@ViewData["Title"] — RuLink</title>
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+</head>
+<body>
+<header><a asp-page="/Index">RuLink Account</a>
+@if (User.Identity?.IsAuthenticated == true)
+{
+    <form method="post" action="@Identity.LogoutPath" asp-antiforgery="true"><button>Выйти</button></form>
+}
+</header>
+<main>@RenderBody()</main>
+</body></html>

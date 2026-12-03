@@ -1,0 +1,21 @@
+# Личный кабинет RuLink
+
+Account — приложение Razor Pages для пользователей realm `rulink`. Профиль читается и сохраняется через `/realms/rulink/account/` с access token вошедшего пользователя. Группы и realm-роли отображаются из клеймов текущей OIDC-сессии. Действия с паролем и электронной почтой открывают соответствующую форму Keycloak и возвращают пользователя в кабинет.
+
+## Подготовка Keycloak 26.7.5
+
+1. Создайте OIDC-клиент `rulink-account`. Включите Client authentication и Standard flow, задайте PKCE S256. Оставьте Service accounts, Direct access grants и Implicit flow выключенными. Для локального запуска задайте Valid redirect URIs `https://localhost:7006/signin-oidc` и Valid post logout redirect URIs `https://localhost:7006/signout-callback-oidc`.
+2. Подключите клиентские scopes `openid` (в протоколе), `profile`, `email`, `roles` и созданный bootstrap-скриптом `groups`. Для групп и ролей используйте существующие мапперы realm. Для чтения и записи профиля в access token пользователя должны попадать аудитория `account` и роль клиента `account/manage-account`. Встроенный клиент Keycloak `account` должен быть включён.
+3. В Realm settings → User profile добавьте необязательные однозначные атрибуты `middleName` и `phoneNumber` с правами просмотра и изменения для пользователя и администратора. Для `passwordChangeDisabled` разрешите просмотр обеим сторонам и изменение только администратору. Значение `true`, установленное через Portal, блокирует сброс пароля в личном кабинете. Поле телефона появляется при наличии номера в профиле.
+4. Настройте SMTP в Realm settings → Email. В Authentication → Required actions включите `VERIFY_EMAIL`, `UPDATE_PASSWORD` и `UPDATE_EMAIL`. Для последнего действия нужна серверная feature `update-email`. Включите в его настройках Force Email Verification, чтобы Keycloak проверял новый адрес до замены. Атрибут email должен быть доступен пользователю для изменения. Восстановление забытого пароля до входа доступно на странице Keycloak при включённом Forgot password.
+
+## Запуск из src
+
+Передайте секрет созданного клиента через переменную окружения `ACCOUNT_CLIENT_SECRET` (либо `IDENTITY__CLIENTSECRET`). Локальный issuer по умолчанию — `http://127.0.0.1:10020/realms/rulink`. Переопределение — `IDENTITY__AUTHORITY`.
+
+```powershell
+dotnet run --project Account --launch-profile https
+dotnet test Account/tests/Account.Tests/Account.Tests.csproj
+```
+
+Локальный адрес — `https://localhost:7006`. Приложению нужен доступ на запись в каталог ключей Data Protection (`OTECHSERVICE__PERSISTENTKEY`). В контейнере можно подключить конфигурацию приложения и NLog по путям `/opt/resources/appsettings.json` и `/opt/resources/nlog.config`, как у Portal. Внешний appsettings целиком заменяет встроенный. Пример секций Identity и OTechService находится в appsettings.json проекта.
