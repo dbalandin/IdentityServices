@@ -39,11 +39,12 @@ public sealed class SelfServiceTests : IDisposable
         browser = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
     }
 
-    private void SignIn()
+    private void SignIn(string? services = null)
     {
         var scheme = CookieAuthenticationDefaults.AuthenticationScheme;
         var options = factory.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
-        Claim[] claims = [new("sub", "current-user"), new("groups", "team-one"), new("realm_access", """{"roles":["auditor"]}""")];
+        List<Claim> claims = [new("sub", "current-user"), new("groups", "team-one"), new("realm_access", """{"roles":["auditor"]}""")];
+        if (services is not null) claims.Add(new Claim("services", services));
         var properties = new AuthenticationProperties();
         properties.StoreTokens([new AuthenticationToken { Name = "access_token", Value = "user-access" }]);
         var ticket = new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity(claims, scheme)), properties, scheme);
@@ -69,8 +70,12 @@ public sealed class SelfServiceTests : IDisposable
     [Fact]
     public async Task ProfilePreservesOtherAttributesAndShowsMembership()
     {
-        SignIn();
+        SignIn("cadastralservice custom-service");
         var html = await browser.GetStringAsync("/");
+        Assert.DoesNotContain("data-valmsg-summary", html);
+        Assert.Contains("<li>cadastralservice</li>", html);
+        Assert.Contains("<li>custom-service</li>", html);
+        Assert.DoesNotContain("<li>cryptoservice</li>", html);
         Assert.Contains("team-one", html);
         Assert.Contains("auditor", html);
         Assert.Contains("name=\"Phone\"", html);
@@ -92,6 +97,7 @@ public sealed class SelfServiceTests : IDisposable
         SignIn();
         api.Restricted = true;
         var html = await browser.GetStringAsync("/");
+        Assert.Contains("Нет назначенных сервисов.", WebUtility.HtmlDecode(html));
         Assert.DoesNotContain("name=\"Phone\"", html);
         Assert.DoesNotContain("handler=Password", html);
         Assert.DoesNotContain("handler=VerifyEmail", html);
