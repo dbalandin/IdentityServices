@@ -14,7 +14,6 @@ public class IndexModel(AccountClient accounts) : PageModel
     public AccountProfile Profile { get; private set; } = null!;
     [BindProperty, Required(ErrorMessage = "Введите имя."), StringLength(255)] public string? FirstName { get; set; }
     [BindProperty, Required(ErrorMessage = "Введите фамилию."), StringLength(255)] public string? LastName { get; set; }
-    [BindProperty, StringLength(255)] public string? MiddleName { get; set; }
     [BindProperty, StringLength(64), Phone(ErrorMessage = "Проверьте номер телефона.")] public string? Phone { get; set; }
 
     private string token = "";
@@ -29,7 +28,6 @@ public class IndexModel(AccountClient accounts) : PageModel
         await LoadAsync();
         FirstName = Profile.FirstName;
         LastName = Profile.LastName;
-        MiddleName = Profile.Attribute("middleName");
         Phone = Profile.Attribute("phoneNumber");
     }
 
@@ -44,8 +42,6 @@ public class IndexModel(AccountClient accounts) : PageModel
 
         Profile.FirstName = FirstName!.Trim();
         Profile.LastName = LastName!.Trim();
-        if (string.IsNullOrWhiteSpace(MiddleName)) Profile.Attributes.Remove("middleName");
-        else Profile.Attributes["middleName"] = [MiddleName.Trim()];
         if (Profile.HasPhone) Profile.Attributes["phoneNumber"] = [Phone!.Trim()];
 
         try

@@ -74,13 +74,14 @@ public sealed class SelfServiceTests : IDisposable
         Assert.Contains("team-one", html);
         Assert.Contains("auditor", html);
         Assert.Contains("name=\"Phone\"", html);
+        Assert.DoesNotContain("name=\"MiddleName\"", html);
         Assert.Contains("handler=VerifyEmail", html);
         using var saved = await Submit("Profile", new() { ["FirstName"] = "One", ["LastName"] = "Two", ["MiddleName"] = "Three", ["Phone"] = "+15551234567", ["sub"] = "other" });
         Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
         var profile = api.Saved!;
         Assert.Equal("One", profile.FirstName);
         Assert.Equal("Two", profile.LastName);
-        Assert.Equal("Three", profile.Attribute("middleName"));
+        Assert.Equal("Existing", profile.Attribute("middleName"));
         Assert.Equal("+15551234567", profile.Attribute("phoneNumber"));
         Assert.Equal("original", profile.Attribute("other"));
     }
@@ -139,7 +140,7 @@ public sealed class SelfServiceTests : IDisposable
                 Saved = await request.Content!.ReadFromJsonAsync<AccountProfile>(cancellation);
                 return new(HttpStatusCode.NoContent);
             }
-            var attributes = new Dictionary<string, string[]> { ["other"] = ["original"] };
+            var attributes = new Dictionary<string, string[]> { ["other"] = ["original"], ["middleName"] = ["Existing"] };
             if (Restricted) attributes["passwordChangeDisabled"] = ["true"];
             else attributes["phoneNumber"] = ["+15550000000"];
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { firstName = "A", lastName = "B", email = "test@example.invalid", emailVerified = Restricted, attributes }) };

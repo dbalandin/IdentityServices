@@ -82,25 +82,27 @@ function mergeComposeAndEnv() {
     if grep -qE "^[[:space:]]*${CONTAINERNAME}:" "${RULINK_COMPOSE}"; then
         echo "Compose file already contains ${CONTAINERNAME} service. Skipping merge."
     else
-        sudo bash -c "cat docker-compose.yml >> ${RULINK_COMPOSE}"
+        printf '\n' >> "${RULINK_COMPOSE}"
+        cat docker-compose.yml >> "${RULINK_COMPOSE}"
         echo "Merged docker-compose.yml into ${RULINK_COMPOSE}"
     fi
     echo "-------------------------------"
 
-    echo "Merge .env (only new variables, без дублей)"
-    if [ -f ".env" ]; then
+    echo "Merge public Account settings"
+    if [ -f "envexample" ]; then
+        printf '\n' >> "${RULINK_ENV}"
         while IFS= read -r line; do
             case "$line" in
                 ''|\#*) continue ;;
             esac
             VARNAME="${line%%=*}"
             if ! grep -q "^${VARNAME}=" "${RULINK_ENV}" 2>/dev/null; then
-                sudo bash -c "printf '%s\n' '${line}' >> ${RULINK_ENV}"
+                printf '%s\n' "${line}" >> "${RULINK_ENV}"
                 echo "added ${VARNAME}"
             else
                 echo "skip ${VARNAME} (уже есть)"
             fi
-        done < ".env"
+        done < "envexample"
     else
         echo ".env file does not exist. Skipping merge."
     fi
@@ -132,6 +134,17 @@ function checkResultFolders() {
 }
 
 #MAIN SCRIPT EXECUTION
+cd "$(dirname "$0")"
+source envexample
+grep -Fq "proxy_pass http://127.0.0.1:$ACCOUNT_HOST_PORT;" "nginx/${CONTAINERNAME}.site"
+listeners=$(ss -H -ltn "sport = :$ACCOUNT_HOST_PORT")
+if [[ -n "$listeners" && "$(docker port "$CONTAINERNAME" 8080/tcp 2>/dev/null || true)" != "127.0.0.1:$ACCOUNT_HOST_PORT" ]]; then
+    echo "Порт $ACCOUNT_HOST_PORT занят другим сервисом." >&2
+    exit 1
+fi
+# Compose читает этот файл от имени пользователя systemd-сервиса rulink-compose.
+grep -Eq '^ACCOUNT_CLIENT_SECRET=.+$' .env
+install -o root -g oblakotech-srv -m 0640 .env "${SCRIPT_DIR}/${CONTAINERNAME}.env"
 echo "start config ${CONTAINERNAME}"
 makeServiceDirs
 copyResources

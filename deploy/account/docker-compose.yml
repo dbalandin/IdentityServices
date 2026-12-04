@@ -1,25 +1,26 @@
 # Фрагмент секции services общего compose.yaml.
-  update-identityservice-account.sh:
+  identityservice-account:
     image: identityservice-account:latest
     container_name: identityservice-account
     user: "1654:1654"
     ports:
       - "127.0.0.1:${ACCOUNT_HOST_PORT:?set ACCOUNT_HOST_PORT}:8080"
+    env_file:
+      - /opt/services/z-config/identityservice-account.env
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_HTTP_PORTS: 8080
       IDENTITY__AUTHORITY: ${ACCOUNT_AUTHORITY:?set ACCOUNT_AUTHORITY}
-      ACCOUNT_CLIENT_SECRET: ${ACCOUNT_CLIENT_SECRET:?set ACCOUNT_CLIENT_SECRET}
       OTECHSERVICE__PERSISTENTKEY: /opt/data-protection-keys
     volumes:
-      - /opt/services/account/resources:/opt/resources
-      - /opt/services/account/data-protection-keys:/opt/data-protection-keys
-      - /opt/services/account/logs:/app/logs
+      - /opt/services/identityservice-account/resources:/opt/resources
+      - /opt/services/identityservice-account/data-protection-keys:/opt/data-protection-keys
+      - /opt/services/identityservice-account/logs:/app/logs
     restart: unless-stopped
     logging:
       driver: journald
       options:
-        tag: account
+        tag: identityservice-account
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /css/site.css HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '^HTTP/1.[01] 200' <&3"]
       interval: 30s

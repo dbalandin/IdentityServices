@@ -9,8 +9,8 @@ Account — приложение Razor Pages для пользователей r
 | Сервер | `srv-05.oblakotech.ru` |
 | Публичный адрес | `https://account.rulink.io` |
 | Порт хоста → порт контейнера | `127.0.0.1:10015` → `8080/tcp` |
-| Контейнер | `account` |
-| Образ | `cr.yandex/crp9et2dv05vocv8pagt/account:latest` |
+| Контейнер | `identityservice-account` |
+| Образ | `cr.yandex/crp9et2dv05vocv8pagt/identityservice-account:latest` |
 | OIDC-клиент | `rulink-account`, realm `rulink` |
 | Секрет | `ACCOUNT_CLIENT_SECRET`, выдаёт Keycloak для этого клиента |
 
@@ -22,8 +22,10 @@ Account — приложение Razor Pages для пользователей r
 
 1. Создайте OIDC-клиент `rulink-account`. Включите Client authentication и Standard flow, задайте PKCE S256. Оставьте Service accounts, Direct access grants и Implicit flow выключенными. Для локального запуска задайте Valid redirect URIs `https://localhost:7006/signin-oidc` и Valid post logout redirect URIs `https://localhost:7006/signout-callback-oidc`.
 2. Подключите клиентские scopes `openid` (в протоколе), `profile`, `email`, `roles` и созданный bootstrap-скриптом `groups`. Для групп и ролей используйте существующие мапперы realm. Для чтения и записи профиля в access token пользователя должны попадать аудитория `account` и роль клиента `account/manage-account`. Встроенный клиент Keycloak `account` должен быть включён.
-3. В Realm settings → User profile добавьте необязательные однозначные атрибуты `middleName` и `phoneNumber` с правами просмотра и изменения для пользователя и администратора. Для `passwordChangeDisabled` разрешите просмотр обеим сторонам и изменение только администратору. Значение `true`, установленное через Portal, блокирует сброс пароля в личном кабинете. Поле телефона появляется при наличии номера в профиле.
+3. На srv-05 по решению владельца используется существующая схема User profile. В ней отсутствуют `middleName`, `phoneNumber` и `passwordChangeDisabled`. В разделе «Личные данные» пользователь редактирует имя и фамилию. Кабинет показывает телефон, если Account API вернул номер, и блокирует смену пароля, если API вернул `passwordChangeDisabled=true`. Если API скрывает или отбрасывает флаг, кабинет разрешает переход к смене пароля.
 4. Настройте SMTP в Realm settings → Email. В Authentication → Required actions включите `VERIFY_EMAIL`, `UPDATE_PASSWORD` и `UPDATE_EMAIL`. Для последнего действия нужна серверная feature `update-email`. Включите в его настройках Force Email Verification, чтобы Keycloak проверял новый адрес до замены. Атрибут email должен быть доступен пользователю для изменения. Восстановление забытого пароля до входа доступно на странице Keycloak при включённом Forgot password.
+
+На srv-05 у трёх действий включён `enabled` и выключен `defaultAction`. У `UPDATE_EMAIL` задано `config.verifyEmail=true`, а у realm сохранено `verifyEmail=false`. Новый адрес подтверждается до замены, текущий адрес пользователь может подтвердить по кнопке. Эти настройки проверены через Admin REST 03.12.2026.
 
 ## Запуск из src
 

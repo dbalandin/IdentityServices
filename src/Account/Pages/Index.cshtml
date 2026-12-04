@@ -12,7 +12,6 @@
         <div asp-validation-summary="All" role="alert"></div>
         <label asp-for="LastName">Фамилия</label><input asp-for="LastName" autocomplete="family-name" required />
         <label asp-for="FirstName">Имя</label><input asp-for="FirstName" autocomplete="given-name" required />
-        <label asp-for="MiddleName">Отчество</label><input asp-for="MiddleName" autocomplete="additional-name" />
         @if (Model.Profile.HasPhone)
         {
             <label asp-for="Phone">Телефон</label><input asp-for="Phone" type="tel" autocomplete="tel" required />
